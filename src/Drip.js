@@ -59,7 +59,7 @@ class Drip extends String {
    "0.000000001"
    */
   toCFX() {
-    return format.big(this).div(1e18).toFixed();
+    return format.big(this).div(1e9).toFixed();
   }
 
   /**
