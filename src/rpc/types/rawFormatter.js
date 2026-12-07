@@ -36,7 +36,7 @@ format.rawTransaction = format({
     scheme: format.bigUIntHex,
     publicKey: format.hex,
     signature: format.hex,
-  }).$or(undefined),
+  }).$or(null),
 }, {
   name: 'format.rawTransaction',
 }).$or(null);

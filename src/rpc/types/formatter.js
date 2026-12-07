@@ -239,7 +239,7 @@ cfxFormat.transaction = format({
     scheme: format.uInt,
     publicKey: format.hex,
     signature: format.hex,
-  }).$or(undefined),
+  }).$or(null),
   status: format.uInt.$or(null),
   transactionIndex: format.uInt.$or(null),
   accessList: format([cfxFormat.AccessListEntry]).$or(null),
