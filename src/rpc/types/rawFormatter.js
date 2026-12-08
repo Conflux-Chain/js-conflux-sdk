@@ -32,6 +32,11 @@ format.rawTransaction = format({
   maxPriorityFeePerGas: format.bigUIntHex.$or(null),
   type: format.bigUIntHex.$or(null),
   yParity: format.bigUIntHex.$or(null),
+  pqSignature: format({
+    scheme: format.bigUIntHex,
+    publicKey: format.hex,
+    signature: format.hex,
+  }).$or(null),
 }, {
   name: 'format.rawTransaction',
 }).$or(null);

@@ -214,6 +214,10 @@ cfxFormat.estimate = format({
  * @prop {string} s - ECDSA signature s
  * @prop {number} v - ECDSA recovery v
  * @prop {number} yParity - The parity (0 for even, 1 for odd) of the y-value of a secp256k1 signature.
+ * @prop {Object} [pqSignature] - Post-quantum signature details.
+ * @prop {number} pqSignature.scheme - Signature scheme ID: 1 ML-DSA-44, 2 FN-DSA-512, 3 SLH-DSA-SHA2-128s, 4 LMS.
+ * @prop {string} pqSignature.publicKey - Post-quantum public key.
+ * @prop {string} pqSignature.signature - Post-quantum signature.
  * @prop {number} [transactionIndex=null] - the transaction's position in the block. null when the transaction is pending.
  * @prop {number} [status=null] - 0 for success, 1 if an error occurred, 2 for skiped, null when the transaction is skipped or not packed.
  * @prop {array} [accessList]
@@ -231,6 +235,11 @@ cfxFormat.transaction = format({
   chainId: format.uInt,
   v: format.uInt,
   yParity: format.uInt.$or(null),
+  pqSignature: format({
+    scheme: format.uInt,
+    publicKey: format.hex,
+    signature: format.hex,
+  }).$or(null),
   status: format.uInt.$or(null),
   transactionIndex: format.uInt.$or(null),
   accessList: format([cfxFormat.AccessListEntry]).$or(null),
