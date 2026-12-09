@@ -129,7 +129,7 @@ class Transaction {
    * @param {string|number} [options.value] - The value transferred for the transaction in drip, also the endowment if it’s a contract-creation transaction.
    * @param {string|number} [options.storageLimit] - The storage limit specified by the sender.
    * @param {string|number} [options.epochHeight] - The epoch proposed by the sender. Note that this is NOT the epoch of the block containing this transaction.
-   * @param {string|number} [options.chainId] - The chain ID specified by the sender.
+   * @param {string|number} [options.chainId] - The chain ID specified by the sender. Required when signing the transaction.
    * @param {string|Buffer} [options.data]- Either a ABI byte string containing the data of the function call on a contract, or in the case of a contract-creation transaction the initialisation code.
    * @param {string|Buffer} [options.r] - ECDSA signature r
    * @param {string|Buffer} [options.s] - ECDSA signature s
@@ -200,6 +200,11 @@ class Transaction {
    * @return {Transaction}
    */
   sign(privateKey, networkId) {
+    // Without an explicit chainId the transaction would be signed for chainId 0,
+    // which no Conflux network uses, so the node would reject it.
+    if (this.chainId === undefined || this.chainId === null) {
+      throw new Error('`chainId` is required to sign a transaction');
+    }
     const privateKeyBuffer = format.hexBuffer(privateKey);
     const { r, s, v } = ecdsaSign(keccak256(this.encode(false)), privateKeyBuffer);
     this.r = format.hex(r);
