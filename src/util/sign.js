@@ -190,8 +190,13 @@ function ecdsaRecover(hash, { r, s, v }) {
 }
 
 // ----------------------------------------------------------------------------
+// RFC 4122 version 4 UUID: set the version (4) and variant (10xx) bits
 function uuidV4() {
-  return [4, 2, 2, 2, 6].map(randomBuffer).map(v => v.toString('hex')).join('-');
+  const bytes = randomBuffer(16);
+  bytes[6] = (bytes[6] & 0x0f) | 0x40; // eslint-disable-line no-bitwise
+  bytes[8] = (bytes[8] & 0x3f) | 0x80; // eslint-disable-line no-bitwise
+  const hex = bytes.toString('hex');
+  return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-');
 }
 
 /**

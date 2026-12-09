@@ -240,4 +240,10 @@ test('address', () => {
 
   expect(() => format.address('0x0123456789012345678')).toThrow('not match "hex40"');
   expect(() => format.address('cfx123')).toThrow('not match "hex"');
+
+  // an explicit networkId takes precedence over the prefix, including networkId 0
+  expect(format.address('cfxtest:aaawgvnhveawgvnhveawgvnhveawgvnhvey1umfzwp', 1029)).toEqual('cfx:aaawgvnhveawgvnhveawgvnhveawgvnhve86d4d90g');
+  expect(format.address('cfxtest:aaawgvnhveawgvnhveawgvnhveawgvnhvey1umfzwp', 0)).toEqual(format.address('0x0123456789012345678901234567890123456789', 0));
+  expect(format.address('cfxtest:aaawgvnhveawgvnhveawgvnhveawgvnhvey1umfzwp', 0).startsWith('net0:')).toEqual(true);
+  expect(format.address('cfxtest:aaawgvnhveawgvnhveawgvnhveawgvnhvey1umfzwp', null)).toEqual('cfxtest:aaawgvnhveawgvnhveawgvnhveawgvnhvey1umfzwp');
 });
