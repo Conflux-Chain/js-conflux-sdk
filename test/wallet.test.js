@@ -125,6 +125,9 @@ test('signTransaction', async () => {
   const transaction = await account.signTransaction(options);
   expect(transaction.from).toEqual(ADDRESS);
 
+  const { chainId, ...optionsWithoutChainId } = options;
+  await expect(account.signTransaction(optionsWithoutChainId)).rejects.toThrow('`chainId` is required to sign a transaction');
+
   account.privateKey = sign.randomPrivateKey();
   await expect(account.signTransaction(options)).rejects.toThrow('Invalid sign transaction.from');
 });

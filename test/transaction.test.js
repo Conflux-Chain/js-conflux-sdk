@@ -191,3 +191,15 @@ test('decodeRaw1559Tx', () => {
   expect(transaction.maxFeePerGas).toEqual(BigInt(100));
   expect(transaction.maxPriorityFeePerGas).toEqual(BigInt(100));
 });
+
+test('sign requires chainId', () => {
+  const { chainId, ...metaWithoutChainId } = txMeta;
+
+  expect(() => new Transaction(metaWithoutChainId).sign(KEY, networkId)).toThrow('`chainId` is required to sign a transaction');
+  expect(() => new Transaction({ ...metaWithoutChainId, chainId: null }).sign(KEY, networkId)).toThrow('`chainId` is required to sign a transaction');
+  expect(() => new Transaction({ ...tx2930Meta, chainId: undefined }).sign(KEY, networkId)).toThrow('`chainId` is required to sign a transaction');
+
+  // an explicit chainId (including 0) is still accepted
+  expect(new Transaction({ ...metaWithoutChainId, chainId: 0 }).sign(KEY, networkId).r).toBeDefined();
+  expect(new Transaction({ ...metaWithoutChainId, chainId }).sign(KEY, networkId).serialize()).toEqual(rawTx);
+});
