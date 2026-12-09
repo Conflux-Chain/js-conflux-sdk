@@ -268,7 +268,9 @@ function toAddress(address, networkId, verbose = false) {
   if (lodash.isString(address) && addressUtil.hasNetworkPrefix(address)) {
     const _decodedAddress = addressUtil.decodeCfxAddress(address);
     address = _decodedAddress.hexAddress;
-    networkId = networkId || _decodedAddress.netId;
+    if (networkId === undefined || networkId === null) {
+      networkId = _decodedAddress.netId;
+    }
   }
   address = format.hexBuffer(address);
   if (address.length !== 20) {

@@ -106,3 +106,10 @@ test('ecdsaSign and ecdsaRecover', () => {
   const address = format.address(publicKeyToAddress(publicKey), CONST.TESTNET_ID);
   expect(address).toEqual(ADDRESS);
 });
+
+test('encrypt uses an RFC 4122 version 4 uuid as keystore id', () => {
+  for (let i = 0; i < 20; i += 1) {
+    const { id } = encrypt(format.hexBuffer(KEY), PASSWORD);
+    expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  }
+});
