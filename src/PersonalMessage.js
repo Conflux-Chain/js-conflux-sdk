@@ -6,13 +6,22 @@ const { isHexString } = require('./util');
 
 class PersonalMessage extends Message {
   /**
+   * Assemble the personal message as a Buffer
+   * @param {string|Buffer} message - The origin message
+   * @return {Buffer}
+   */
+  static personalMessageBuffer(message) {
+    const msgBuf = isHexString(message) ? format.hexBuffer(message) : Buffer.from(message);
+    return Buffer.concat([Buffer.from(`${PREFIX}${msgBuf.length}`), msgBuf]);
+  }
+
+  /**
    * Assemble the personal message
    * @param {string|Buffer} message - The origin message
    * @return {string}
    */
   static personalMessage(message) {
-    const msgBuf = isHexString(message) ? format.hexBuffer(message) : Buffer.from(message);
-    return PREFIX + msgBuf.length + msgBuf.toString();
+    return this.personalMessageBuffer(message).toString();
   }
 
   /**
@@ -21,8 +30,8 @@ class PersonalMessage extends Message {
    * @return {string} The personal message hash
    */
   static personalHash(message) {
-    const personalMsg = this.personalMessage(message);
-    return format.hex(keccak256(Buffer.from(personalMsg)));
+    const personalMsg = this.personalMessageBuffer(message);
+    return format.hex(keccak256(personalMsg));
   }
 
   /**
@@ -95,10 +104,10 @@ class PersonalMessage extends Message {
    * @return {PersonalMessage}
    */
   constructor(message) {
-    const personalMessage = PersonalMessage.personalMessage(message);
-    super(personalMessage);
+    const personalMessageBuf = PersonalMessage.personalMessageBuffer(message);
+    super(personalMessageBuf);
     this._originMsg = message;
-    this._personalMsg = personalMessage;
+    this._personalMsg = personalMessageBuf.toString();
     this._prefix = PREFIX;
   }
 }
