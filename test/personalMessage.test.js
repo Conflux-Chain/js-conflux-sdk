@@ -11,6 +11,7 @@ test('new PersonalMessage(string)', () => {
   const msg = new PersonalMessage(message);
   const personalMsg = msg._prefix + messageBuf.length + message;
   expect(msg.hash).toEqual(format.hex(sign.keccak256(personalMsg)));
+  expect(msg.message).toEqual(personalMsg);
   expect(msg._originMsg).toEqual(message);
   expect(msg._personalMsg).toEqual(personalMsg);
   msg.sign(KEY, NET_ID);

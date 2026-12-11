@@ -105,10 +105,21 @@ class PersonalMessage extends Message {
    */
   constructor(message) {
     const personalMessageBuf = PersonalMessage.personalMessageBuffer(message);
-    super(personalMessageBuf);
+    const personalMessage = personalMessageBuf.toString();
+    super(personalMessage);
     this._originMsg = message;
-    this._personalMsg = personalMessageBuf.toString();
+    this._personalMsg = personalMessage;
+    this._personalMsgBuf = personalMessageBuf;
     this._prefix = PREFIX;
+  }
+
+  /**
+   * Getter of personal message hash.
+   *
+   * @return {string}
+   */
+  get hash() {
+    return format.hex(keccak256(this._personalMsgBuf));
   }
 }
 
