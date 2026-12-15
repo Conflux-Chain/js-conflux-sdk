@@ -1,5 +1,11 @@
 # change log
 
+## v2.8.0 (Unreleased)
+
+* **BREAKING**: `Account.prototype.signMessage()` (and `PrivateKeyAccount.prototype.signMessage()`) now returns a `PersonalMessage` signed with the Conflux `personal_sign` prefix (`\x19Conflux Signed Message:\n<length>`) instead of an unprefixed `Message`, preventing raw message signatures from being replayed as transaction signatures.
+  * Signatures produced by `account.signMessage()` will change. Callers verifying these signatures must switch from `Message.recover()` to `PersonalMessage.recover()`.
+  * `Message.sign()` and `Message.recover()` remain available as low-level 32-byte hash utilities and should not be used on untrusted third-party data.
+
 ## v2.6.0
 
 * Add `RPCError.paramsErrorDetail()` to consistently retrieve invalid-parameter details from legacy `data` fields and newer `Invalid params:` or `Invalid parameters:` messages, remove double quotes from returned details, and preserve the original RPC error message.

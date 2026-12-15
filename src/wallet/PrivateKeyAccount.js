@@ -170,30 +170,30 @@ class PrivateKeyAccount extends Account {
   }
 
   /**
-   * Sign a string.
+   * Sign a message with the Conflux personal_sign prefix (`\x19Conflux Signed Message:\n<length>`).
    *
-   * @param {string} options
-   * @return {Promise<import('../Message').Message>}
+   * @param {string|Buffer} message
+   * @return {Promise<import('../PersonalMessage').PersonalMessage>}
    *
    * @example
    * > account = new PrivateKeyAccount('0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef')
-   * > message = account.signMessage('Hello World')
-   Message {
-      message: 'Hello World',
-      signature: '0x6e913e2b76459f19ebd269b82b51a70e912e909b2f5c002312efc27bcc280f3c29134d382aad0dbd3f0ccc9f0eb8f1dbe3f90141d81574ebb6504156b0d7b95f01'
+   * > message = await account.signMessage('Hello World')
+   PersonalMessage {
+      message: '\x19Conflux Signed Message:\n11Hello World',
+      signature: '0xd72ea2020802d6dfce0d49fc1d92a16b43baa58fc152d6f437d852a014e0c5740b3563375b0b844a835be4f1521b4ae2a691048622f70026e0470acc5351043a01'
     }
    */
-  async signMessage(options) {
-    const message = await super.signMessage(options);
-    message.sign(this.privateKey, this.networkId); // sign will cover r,s,v fields
+  async signMessage(message) {
+    const personalMessage = await super.signMessage(message);
+    personalMessage.sign(this.privateKey, this.networkId); // sign will cover r,s,v fields
 
-    assert(message.from === this.address, {
+    assert(personalMessage.from === this.address, {
       message: 'Invalid sign message.from',
       expected: this.address,
-      got: message.from,
+      got: personalMessage.from,
     });
 
-    return message;
+    return personalMessage;
   }
 }
 
