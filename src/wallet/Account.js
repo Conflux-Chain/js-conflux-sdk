@@ -1,5 +1,5 @@
 const Transaction = require('../Transaction');
-const Message = require('../Message');
+const PersonalMessage = require('../PersonalMessage');
 
 /**
  * Account abstract class
@@ -21,11 +21,13 @@ class Account {
   }
 
   /**
-   * @param {string} message
-   * @return {Promise<import('../Message').Message>}
+   * Sign a message using CIP-23 personal_sign prefix (`\x19Conflux Signed Message:\n<length>`).
+   *
+   * @param {string|Buffer} message
+   * @return {Promise<import('../PersonalMessage')>}
    */
   async signMessage(message) {
-    return new Message(message);
+    return new PersonalMessage(message);
   }
 
   /**

@@ -1,4 +1,4 @@
-const { Conflux, sign, CONST } = require('../src');
+const { Conflux, sign, CONST, PersonalMessage, Transaction } = require('../src');
 const BaseAccount = require('../src/wallet/Account');
 
 const PRIVATE_KEY = '0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
@@ -136,5 +136,42 @@ test('signMessage', async () => {
   const account = conflux.wallet.addPrivateKey(PRIVATE_KEY, CONST.TESTNET_ID);
 
   const message = await account.signMessage('Hello World');
+  expect(message).toBeInstanceOf(PersonalMessage);
   expect(message.from).toEqual(ADDRESS);
+  expect(message.hash).toEqual(PersonalMessage.personalHash('Hello World'));
+  expect(message.signature).toEqual(PersonalMessage.sign(PRIVATE_KEY, 'Hello World'));
+  expect(PersonalMessage.recover(message.signature, 'Hello World')).toEqual(PUBLIC_KEY);
+});
+
+test('signMessage signature cannot be replayed as a transaction signature', async () => {
+  const account = conflux.wallet.addPrivateKey(PRIVATE_KEY, CONST.TESTNET_ID);
+
+  const txOptions = {
+    nonce: 0,
+    gasPrice: 100,
+    gas: 21000,
+    to: 'cfxtest:aak2rra2njvd77ezwjvx04kkds9fzagfe6d5r8e957',
+    value: '1000000000000000000000',
+    storageLimit: 0,
+    epochHeight: 100,
+    chainId: CONST.TESTNET_ID,
+  };
+
+  const tx = new Transaction(txOptions);
+  const unsignedRlp = tx.encode(false);
+  const signedMsg = await account.signMessage(unsignedRlp);
+
+  expect(signedMsg).toBeInstanceOf(PersonalMessage);
+  expect(signedMsg.from).toEqual(ADDRESS);
+  expect(PersonalMessage.recover(signedMsg.signature, unsignedRlp)).toEqual(PUBLIC_KEY);
+
+  // Applying the signMessage signature to the transaction must NOT recover the victim's public key
+  tx.r = signedMsg.r;
+  tx.s = signedMsg.s;
+  tx.v = signedMsg.v;
+  expect(tx.recover()).not.toEqual(PUBLIC_KEY);
+
+  const realSignedTx = await account.signTransaction(txOptions);
+  expect(signedMsg.r).not.toEqual(realSignedTx.r);
+  expect(signedMsg.s).not.toEqual(realSignedTx.s);
 });
