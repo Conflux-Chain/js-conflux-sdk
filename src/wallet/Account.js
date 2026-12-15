@@ -24,7 +24,7 @@ class Account {
    * Sign a message using the Conflux personal_sign prefix (`\x19Conflux Signed Message:\n<length>`).
    *
    * @param {string|Buffer} message
-   * @return {Promise<import('../PersonalMessage')>}
+   * @return {Promise<import('../PersonalMessage').PersonalMessage>}
    */
   async signMessage(message) {
     return new PersonalMessage(message);
