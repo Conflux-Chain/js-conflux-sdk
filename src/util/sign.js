@@ -303,6 +303,7 @@ function encrypt(privateKey, password) {
  */
 function decrypt({
   version,
+  address,
   crypto: {
     ciphertext,
     cipherparams: { iv },
@@ -318,6 +319,19 @@ function decrypt({
   if (kdf !== 'scrypt') {
     throw new Error(`Unsupported kdf "${kdf}", only support "scrypt"`);
   }
+  if (cipher !== 'aes-128-ctr') {
+    throw new Error(`Unsupported cipher "${cipher}", only support "aes-128-ctr"`);
+  }
+  if (!Number.isInteger(dklen) || dklen < 32) {
+    throw new Error(`Invalid kdfparams.dklen "${dklen}", must be an integer >= 32`);
+  }
+  if (
+    !Number.isInteger(n) || n <= 1 || (n & (n - 1)) !== 0 // eslint-disable-line no-bitwise
+    || !Number.isInteger(r) || r <= 0
+    || !Number.isInteger(p) || p <= 0
+  ) {
+    throw new Error('Invalid scrypt kdfparams');
+  }
 
   password = Buffer.from(password);
   ciphertext = Buffer.from(ciphertext, 'hex');
@@ -325,11 +339,33 @@ function decrypt({
   salt = Buffer.from(salt, 'hex');
   mac = Buffer.from(mac, 'hex');
 
+  if (iv.length !== 16) {
+    throw new Error(`Invalid iv length ${iv.length}, expected 16 bytes`);
+  }
+  if (mac.length !== 32) {
+    throw new Error(`Invalid mac length ${mac.length}, expected 32 bytes`);
+  }
+
   const derived = scrypt(password, salt, n, r, p, dklen);
-  if (!keccak256(Buffer.concat([derived.slice(16, 32), ciphertext])).equals(mac)) {
+  const derivedMac = keccak256(Buffer.concat([derived.slice(16, 32), ciphertext]));
+  if (!crypto.timingSafeEqual(derivedMac, mac)) {
     throw new Error('Key derivation failed, possibly wrong password!');
   }
-  return crypto.createDecipheriv(cipher, derived.slice(0, 16), iv).update(ciphertext);
+
+  const decipher = crypto.createDecipheriv(cipher, derived.slice(0, 16), iv);
+  const privateKey = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
+
+  if (typeof address === 'string' && address.length > 0 && privateKey.length === 32) {
+    const expectedAddress = address.toLowerCase().replace(/^0x/, '');
+    const publicKey = privateKeyToPublicKey(privateKey);
+    const ethAddress = keccak256(publicKey).slice(-20).toString('hex');
+    const cfxAddress = publicKeyToAddress(publicKey).toString('hex');
+    if (expectedAddress !== ethAddress && expectedAddress !== cfxAddress) {
+      throw new Error('Keystore address does not match decrypted private key');
+    }
+  }
+
+  return privateKey;
 }
 
 module.exports = {
