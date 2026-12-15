@@ -1,5 +1,6 @@
 const { Conflux, format } = require('../src');
 const cfxFormat = require('../src/rpc/types/formatter');
+const BatchRequester = require('../src/rpc/BatchRequester');
 
 const conflux = new Conflux({
   url: 'http://localhost:12537',
@@ -89,4 +90,55 @@ test('RPC methods request builder', () => {
       }, undefined],
     },
   });
+});
+
+test('BatchRequester preserves explicit nonce 0', async () => {
+  const batch = new BatchRequester(conflux);
+  const spy = jest.spyOn(conflux.advanced, 'getNextUsableNonce').mockResolvedValue(BigInt(5));
+
+  batch.addTransaction({
+    from: account.address,
+    to: targetAddress,
+    value: 1,
+    nonce: 0,
+  });
+  batch.addTransaction({
+    from: account.address,
+    to: targetAddress,
+    value: 2,
+    nonce: 0,
+  });
+  batch.addTransaction({
+    from: account.address,
+    to: targetAddress,
+    value: 3,
+  });
+
+  await batch._prepareTxNonce();
+
+  expect(batch.requests[0].params[0].nonce).toEqual(0);
+  expect(batch.requests[1].params[0].nonce).toEqual(BigInt(5));
+  expect(batch.requests[2].params[0].nonce).toEqual(BigInt(6));
+  expect(spy).toHaveBeenCalledTimes(1);
+
+  spy.mockRestore();
+});
+
+test('BatchRequester preserves explicit BigInt nonce 0n', async () => {
+  const batch = new BatchRequester(conflux);
+  const spy = jest.spyOn(conflux.advanced, 'getNextUsableNonce').mockResolvedValue(BigInt(3));
+
+  batch.addTransaction({
+    from: account.address,
+    to: targetAddress,
+    value: 1,
+    nonce: BigInt(0),
+  });
+
+  await batch._prepareTxNonce();
+
+  expect(batch.requests[0].params[0].nonce).toEqual(BigInt(0));
+  expect(spy).not.toHaveBeenCalled();
+
+  spy.mockRestore();
 });
