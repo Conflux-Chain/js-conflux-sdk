@@ -146,6 +146,7 @@ describe('number', () => {
 
 describe('bytes', () => {
   test('size error', () => {
+    expect(() => valueCoder({ type: 'bytes0' })).toThrow('invalid size');
     expect(() => valueCoder({ type: 'bytes100' })).toThrow('invalid size');
   });
 
@@ -160,7 +161,8 @@ describe('bytes', () => {
     );
     testDecode(coder, Buffer.from([0, 1, 2, 3]), '0x00010203');
 
-    // expect(() => coder.encode(Buffer.from([0, 1, 2]))).toThrow('length not match');
+    expect(() => coder.encode(Buffer.from([0, 1, 2]))).toThrow('length not match');
+    expect(() => coder.encode(Buffer.from([0, 1, 2, 3, 4]))).toThrow('length not match');
   });
 
   test('bytes', () => {
