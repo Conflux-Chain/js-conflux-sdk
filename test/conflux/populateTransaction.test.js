@@ -1,0 +1,97 @@
+const { Conflux, Drip, CONST } = require('../../src');
+
+const FROM = 'cfxtest:aasm4c231py7j34fghntcfkdt2nm9xv1tu6jd3r1s7';
+const TO = 'cfxtest:aak2rra2njvd77ezwjvx04kkds9fzagfe6d5r8e957';
+const BASE_FEE = BigInt('20000000000'); // 20 GDrip
+
+function createMockConflux() {
+  const conflux = new Conflux({ networkId: CONST.TESTNET_ID });
+  jest.spyOn(conflux.advanced, 'getNextUsableNonce').mockResolvedValue(BigInt(1));
+  jest.spyOn(conflux.cfx, 'epochNumber').mockResolvedValue(100);
+  jest.spyOn(conflux.cfx, 'getBlockByEpochNumber').mockResolvedValue({
+    baseFeePerGas: BASE_FEE,
+  });
+  jest.spyOn(conflux.cfx, 'maxPriorityFeePerGas').mockResolvedValue(BigInt('1000000000'));
+  return conflux;
+}
+
+describe('CFX.populateTransaction EIP-1559 fee normalization', () => {
+  test('computes numeric BigInt maxFeePerGas when maxPriorityFeePerGas is Drip, decimal string, hex string, or number', async () => {
+    const conflux = createMockConflux();
+    const expectedPriority = BigInt('1000000000'); // 1 GDrip
+    const expectedMaxFee = expectedPriority + BASE_FEE * BigInt(2); // 41 GDrip
+
+    for (const input of [
+      Drip.fromGDrip(1),
+      '1000000000',
+      '0x3b9aca00',
+      1000000000,
+      BigInt('1000000000'),
+    ]) {
+      // eslint-disable-next-line no-await-in-loop
+      const populated = await conflux.cfx.populateTransaction({
+        from: FROM,
+        to: TO,
+        value: 1,
+        maxPriorityFeePerGas: input,
+      });
+
+      expect(populated.type).toEqual(CONST.TRANSACTION_TYPE_EIP1559);
+      expect(populated.maxPriorityFeePerGas).toEqual(expectedPriority);
+      expect(populated.maxFeePerGas).toEqual(expectedMaxFee);
+    }
+  });
+
+  test('preserves explicit zero maxPriorityFeePerGas without overwriting from RPC', async () => {
+    const conflux = createMockConflux();
+
+    for (const zero of [0, BigInt(0), '0', '0x0', Drip.fromGDrip(0)]) {
+      // eslint-disable-next-line no-await-in-loop
+      const populated = await conflux.cfx.populateTransaction({
+        from: FROM,
+        to: TO,
+        value: 1,
+        maxPriorityFeePerGas: zero,
+      });
+
+      expect(populated.maxPriorityFeePerGas).toEqual(BigInt(0));
+      expect(populated.maxFeePerGas).toEqual(BASE_FEE * BigInt(2));
+    }
+
+    expect(conflux.cfx.maxPriorityFeePerGas).not.toHaveBeenCalled();
+  });
+
+  test('compares maxFeePerGas and maxPriorityFeePerGas numerically rather than lexicographically', async () => {
+    const conflux = createMockConflux();
+
+    await expect(conflux.cfx.populateTransaction({
+      from: FROM,
+      to: TO,
+      value: 1,
+      maxFeePerGas: '900000000',
+      maxPriorityFeePerGas: '1000000000',
+    })).rejects.toThrow('`maxFeePerGas` should not be less than `maxPriorityFeePerGas`');
+
+    const ok = await conflux.cfx.populateTransaction({
+      from: FROM,
+      to: TO,
+      value: 1,
+      maxFeePerGas: '1000000000',
+      maxPriorityFeePerGas: '900000000',
+    });
+    expect(ok.maxFeePerGas).toEqual(BigInt('1000000000'));
+    expect(ok.maxPriorityFeePerGas).toEqual(BigInt('900000000'));
+  });
+
+  test('rejects gasPrice combined with zero maxPriorityFeePerGas', async () => {
+    const conflux = createMockConflux();
+
+    await expect(conflux.cfx.populateTransaction({
+      from: FROM,
+      to: TO,
+      value: 1,
+      gasPrice: '1000000000',
+      maxPriorityFeePerGas: BigInt(0),
+    })).rejects.toThrow('`gasPrice` should not be set with `maxFeePerGas` or `maxPriorityFeePerGas`');
+  });
+});
