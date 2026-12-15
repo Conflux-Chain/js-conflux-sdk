@@ -170,7 +170,7 @@ class PrivateKeyAccount extends Account {
   }
 
   /**
-   * Sign a message with the CIP-23 personal_sign prefix (`\x19Conflux Signed Message:\n<length>`).
+   * Sign a message with the Conflux personal_sign prefix (`\x19Conflux Signed Message:\n<length>`).
    *
    * @param {string|Buffer} message
    * @return {Promise<import('../PersonalMessage')>}

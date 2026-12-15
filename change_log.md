@@ -2,7 +2,7 @@
 
 ## v2.8.0 (Unreleased)
 
-* **BREAKING**: `Account.prototype.signMessage()` (and `PrivateKeyAccount.prototype.signMessage()`) now returns a `PersonalMessage` signed with the CIP-23 `personal_sign` prefix (`\x19Conflux Signed Message:\n<length>`) instead of an unprefixed `Message`, preventing raw message signatures from being replayed as transaction signatures.
+* **BREAKING**: `Account.prototype.signMessage()` (and `PrivateKeyAccount.prototype.signMessage()`) now returns a `PersonalMessage` signed with the Conflux `personal_sign` prefix (`\x19Conflux Signed Message:\n<length>`) instead of an unprefixed `Message`, preventing raw message signatures from being replayed as transaction signatures.
   * Signatures produced by `account.signMessage()` will change. Callers verifying these signatures must switch from `Message.recover()` to `PersonalMessage.recover()`.
   * `Message.sign()` and `Message.recover()` remain available as low-level 32-byte hash utilities and should not be used on untrusted third-party data.
 

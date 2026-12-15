@@ -21,7 +21,7 @@ class Account {
   }
 
   /**
-   * Sign a message using CIP-23 personal_sign prefix (`\x19Conflux Signed Message:\n<length>`).
+   * Sign a message using the Conflux personal_sign prefix (`\x19Conflux Signed Message:\n<length>`).
    *
    * @param {string|Buffer} message
    * @return {Promise<import('../PersonalMessage')>}

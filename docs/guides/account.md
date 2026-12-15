@@ -43,7 +43,7 @@ const keystoreJson = account.encrypt('password');
 
 ## Sign message
 
-Use `account.signMessage()` or `PersonalMessage` to sign arbitrary messages. Both apply the CIP-23 `personal_sign` prefix (`\x19Conflux Signed Message:\n<length>`) so message signatures cannot be replayed as transaction signatures.
+Use `account.signMessage()` or `PersonalMessage` to sign arbitrary messages. Both apply the Conflux `personal_sign` prefix (`\x19Conflux Signed Message:\n<length>`) so message signatures cannot be replayed as transaction signatures.
 
 ```js
 const { PersonalMessage } = require('js-conflux-sdk');
