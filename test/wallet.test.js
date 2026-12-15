@@ -51,6 +51,14 @@ test('set not BaseAccount', async () => {
   expect(() => conflux.wallet.set(ADDRESS, null)).toThrow('not instance of Account');
 });
 
+test('set mismatched address', async () => {
+  const account = new BaseAccount(ADDRESS);
+  const otherAddress = 'cfxtest:aak2rra2njvd77ezwjvx04kkds9fzagfe6d5r8e957';
+
+  expect(() => conflux.wallet.set(otherAddress, account)).toThrow('does not match account.address');
+  expect(conflux.wallet.has(otherAddress)).toEqual(false);
+});
+
 test('set already exist', async () => {
   const account = new BaseAccount(ADDRESS);
 
