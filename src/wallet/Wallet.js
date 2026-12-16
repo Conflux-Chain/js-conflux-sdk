@@ -71,6 +71,11 @@ class Wallet extends Map {
 
     assert(!this.has(address), `Wallet already has account "${address}"`);
     assert(account instanceof Account, `value not instance of Account, got ${account}`);
+    const accountAddress = format.address(account.address, this.networkId);
+    assert(
+      address === accountAddress,
+      `address "${address}" does not match account.address "${accountAddress}"`,
+    );
     return super.set(address, account);
   }
 
