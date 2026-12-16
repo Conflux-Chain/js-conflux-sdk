@@ -5,6 +5,9 @@
 * **BREAKING**: `Account.prototype.signMessage()` (and `PrivateKeyAccount.prototype.signMessage()`) now returns a `PersonalMessage` signed with the Conflux `personal_sign` prefix (`\x19Conflux Signed Message:\n<length>`) instead of an unprefixed `Message`, preventing raw message signatures from being replayed as transaction signatures.
   * Signatures produced by `account.signMessage()` will change. Callers verifying these signatures must switch from `Message.recover()` to `PersonalMessage.recover()`.
   * `Message.sign()` and `Message.recover()` remain available as low-level 32-byte hash utilities and should not be used on untrusted third-party data.
+* **BREAKING**: `BytesCoder` now strictly enforces Solidity ABI fixed-size `bytesN` constraints (`1 <= N <= 32`):
+  * Rejects invalid `bytes0` definitions in the `BytesCoder` constructor.
+  * Rejects fixed-size `bytesN` inputs whose byte length does not equal `N` instead of silently right-padding shorter inputs with zero bytes. Callers that previously relied on implicit right zero-padding must explicitly pad inputs to `N` bytes.
 
 ## v2.6.0
 
