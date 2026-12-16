@@ -117,3 +117,47 @@ test('event without inputs', () => {
   expect([...tuple]).toEqual([]);
   expect(tuple.toObject()).toEqual({});
 });
+
+test('event with indexed param followed by unnamed non-indexed params', () => {
+  const abi = {
+    type: 'event',
+    name: 'E',
+    anonymous: false,
+    inputs: [
+      {
+        indexed: true,
+        name: 'who',
+        type: 'address',
+        networkId: 1,
+      },
+      {
+        indexed: false,
+        name: '',
+        type: 'uint256',
+      },
+      {
+        indexed: false,
+        name: '',
+        type: 'uint256',
+      },
+    ],
+  };
+
+  const coder = new EventCoder(abi);
+  const log = {
+    topics: [
+      coder.signature,
+      '0x0000000000000000000000000123456789012345678901234567890123456789',
+    ],
+    data: '0x'
+      + '000000000000000000000000000000000000000000000000000000000000000b'
+      + '0000000000000000000000000000000000000000000000000000000000000016',
+  };
+
+  const tuple = coder.decodeLog(log);
+  expect([...tuple]).toEqual([
+    'cfxtest:aaawgvnhveawgvnhveawgvnhveawgvnhvey1umfzwp',
+    JSBI.BigInt(11),
+    JSBI.BigInt(22),
+  ]);
+});
