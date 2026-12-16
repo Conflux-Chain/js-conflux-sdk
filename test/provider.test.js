@@ -1,6 +1,8 @@
 const http = require('http');
+const { server: WebSocketServer } = require('websocket');
 const providerFactory = require('../src/provider');
 const HttpProvider = require('../src/provider/HttpProvider');
+const WebSocketProvider = require('../src/provider/WebSocketProvider');
 
 const HTTP_URL = 'http://main.confluxrpc.org';
 const WS_URL = 'ws://main.confluxrpc.org/ws';
@@ -131,5 +133,51 @@ describe('HttpProvider retry behavior', () => {
     const result = await provider.call('cfx_epochNumber');
     expect(result).toEqual('0x1');
     expect(postCount).toEqual(2);
+  });
+});
+
+describe('WebSocketProvider malformed frames', () => {
+  test('ignores non-JSON and null frames without crashing and serves subsequent requests', async () => {
+    const httpServer = http.createServer();
+    const wsServer = new WebSocketServer({
+      httpServer,
+      autoAcceptConnections: true,
+    });
+
+    wsServer.on('connect', connection => {
+      connection.on('message', message => {
+        const req = JSON.parse(message.utf8Data);
+        // Send malformed frames before the real JSON-RPC response
+        connection.sendUTF('not json');
+        connection.sendUTF('null');
+        connection.sendUTF(JSON.stringify({
+          jsonrpc: '2.0',
+          id: req.id,
+          result: '0x2a',
+        }));
+      });
+    });
+
+    await new Promise(resolve => httpServer.listen(0, '127.0.0.1', resolve));
+
+    const errorLogs = [];
+    const provider = new WebSocketProvider({
+      url: `ws://127.0.0.1:${httpServer.address().port}`,
+      timeout: 5000,
+      logger: {
+        info: () => undefined,
+        error: entry => errorLogs.push(entry),
+      },
+    });
+
+    try {
+      const result = await provider.call('cfx_epochNumber');
+      expect(result).toEqual('0x2a');
+      expect(errorLogs.length).toEqual(1);
+    } finally {
+      await provider.close();
+      wsServer.shutDown();
+      await new Promise(resolve => httpServer.close(resolve));
+    }
   });
 });

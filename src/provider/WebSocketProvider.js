@@ -28,7 +28,16 @@ class WebSocketProvider extends BaseProvider {
     this.client = null;
 
     this.on('message', json => {
-      const data = JSON.parse(json);
+      let data;
+      try {
+        data = JSON.parse(json);
+      } catch (e) {
+        this.logger.error({ error: e, data: json });
+        if (this.listenerCount('error') > 0) {
+          this.emit('error', e);
+        }
+        return;
+      }
       if (Array.isArray(data)) {
         data.forEach(each => this._onData(each));
       } else {
@@ -50,7 +59,10 @@ class WebSocketProvider extends BaseProvider {
     });
   }
 
-  _onData(data = {}) {
+  _onData(data) {
+    if (!data || typeof data !== 'object') {
+      return;
+    }
     const { id, params: { subscription, result } = {} } = data;
     if (id) {
       this.emit(id, data);
