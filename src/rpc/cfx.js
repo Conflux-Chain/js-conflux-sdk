@@ -487,7 +487,10 @@ class CFX extends RPCMethodFactory {
       options.epochHeight = await this.epochNumber();
     }
 
-    if (options.gasPrice && (options.maxFeePerGas || options.maxPriorityFeePerGas)) {
+    const hasGasPrice = options.gasPrice !== undefined && options.gasPrice !== null;
+    const hasMaxFee = options.maxFeePerGas !== undefined && options.maxFeePerGas !== null;
+    const hasMaxPriority = options.maxPriorityFeePerGas !== undefined && options.maxPriorityFeePerGas !== null;
+    if (hasGasPrice && (hasMaxFee || hasMaxPriority)) {
       throw new Error('`gasPrice` should not be set with `maxFeePerGas` or `maxPriorityFeePerGas`');
     }
 
@@ -539,23 +542,28 @@ class CFX extends RPCMethodFactory {
     }
     // auto fill maxPriorityFeePerGas and maxFeePerGas
     if (options.type === CONST.TRANSACTION_TYPE_EIP1559) {
-      if (options.gasPrice) {
-        options.maxFeePerGas = options.gasPrice;
-        options.maxPriorityFeePerGas = options.gasPrice;
+      if (options.gasPrice !== undefined && options.gasPrice !== null) {
+        const fee = format.bigUInt(options.gasPrice);
+        options.maxFeePerGas = fee;
+        options.maxPriorityFeePerGas = fee;
         options.gasPrice = undefined;
       }
 
-      if (!options.maxPriorityFeePerGas) {
-        options.maxPriorityFeePerGas = await this.maxPriorityFeePerGas();
+      if (options.maxPriorityFeePerGas === undefined || options.maxPriorityFeePerGas === null) {
+        options.maxPriorityFeePerGas = format.bigUInt(await this.maxPriorityFeePerGas());
+      } else {
+        options.maxPriorityFeePerGas = format.bigUInt(options.maxPriorityFeePerGas);
       }
 
-      if (!options.maxFeePerGas) {
-        if (!baseFeePerGas) {
+      if (options.maxFeePerGas === undefined || options.maxFeePerGas === null) {
+        if (baseFeePerGas === undefined || baseFeePerGas === null) {
           const block = await this.getBlockByEpochNumber(options.epochHeight, false);
           baseFeePerGas = block.baseFeePerGas;
         }
 
-        options.maxFeePerGas = options.maxPriorityFeePerGas + baseFeePerGas * BigInt(2);
+        options.maxFeePerGas = options.maxPriorityFeePerGas + format.bigUInt(baseFeePerGas) * BigInt(2);
+      } else {
+        options.maxFeePerGas = format.bigUInt(options.maxFeePerGas);
       }
 
       if (options.maxFeePerGas < options.maxPriorityFeePerGas) {
