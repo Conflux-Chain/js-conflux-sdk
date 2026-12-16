@@ -145,7 +145,16 @@ test('decrypt validates keystore V3 parameters and address consistency', () => {
   };
   expect(() => decrypt(gcmKeystore, PASSWORD)).toThrow('Unsupported cipher');
 
-  // Reject invalid scrypt params
+  // Reject invalid scrypt params (non-power-of-2, excessive dklen / n / r / p / memory)
+  const hugeDklenKeystore = {
+    ...keystore,
+    crypto: {
+      ...keystore.crypto,
+      kdfparams: { ...keystore.crypto.kdfparams, dklen: 1000000 },
+    },
+  };
+  expect(() => decrypt(hugeDklenKeystore, PASSWORD)).toThrow('Invalid kdfparams.dklen');
+
   const badNKeystore = {
     ...keystore,
     crypto: {
@@ -154,6 +163,33 @@ test('decrypt validates keystore V3 parameters and address consistency', () => {
     },
   };
   expect(() => decrypt(badNKeystore, PASSWORD)).toThrow('Invalid scrypt kdfparams');
+
+  const hugeNKeystore = {
+    ...keystore,
+    crypto: {
+      ...keystore.crypto,
+      kdfparams: { ...keystore.crypto.kdfparams, n: 2 ** 21 },
+    },
+  };
+  expect(() => decrypt(hugeNKeystore, PASSWORD)).toThrow('Invalid scrypt kdfparams');
+
+  const hugePKeystore = {
+    ...keystore,
+    crypto: {
+      ...keystore.crypto,
+      kdfparams: { ...keystore.crypto.kdfparams, p: 1000 },
+    },
+  };
+  expect(() => decrypt(hugePKeystore, PASSWORD)).toThrow('Invalid scrypt kdfparams');
+
+  const excessiveMemKeystore = {
+    ...keystore,
+    crypto: {
+      ...keystore.crypto,
+      kdfparams: { ...keystore.crypto.kdfparams, n: 2 ** 20, r: 64 },
+    },
+  };
+  expect(() => decrypt(excessiveMemKeystore, PASSWORD)).toThrow('Invalid scrypt kdfparams');
 
   // Reject invalid ciphertext / iv / mac lengths
   const emptyCiphertextKeystore = {

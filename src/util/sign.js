@@ -258,11 +258,33 @@ function encrypt(privateKey, password) {
   };
 }
 
+// Constant-time Buffer comparison compatible with both Node.js and crypto-browserify
+function timingSafeBufferEqual(a, b) {
+  if (a.length !== b.length) {
+    return false;
+  }
+  if (typeof crypto.timingSafeEqual === 'function') {
+    return crypto.timingSafeEqual(a, b);
+  }
+  let diff = 0;
+  for (let i = 0; i < a.length; i += 1) {
+    diff |= a[i] ^ b[i]; // eslint-disable-line no-bitwise
+  }
+  return diff === 0;
+}
+
+const MAX_SCRYPT_DKLEN = 64;
+const MAX_SCRYPT_N = 2 ** 20; // 1,048,576 (accepts standard geth N=262144 and stays within 32-bit int)
+const MAX_SCRYPT_R = 64;
+const MAX_SCRYPT_P = 64;
+const MAX_SCRYPT_MEMORY = 1024 * 1024 * 1024; // 1 GiB upper bound on 128 * n * r and 128 * r * p
+
 /**
  * Decrypt account encrypt info.
  *
  * @param {object} keystoreV3
  * @param {number} keystoreV3.version
+ * @param {string} [keystoreV3.address]
  * @param {object} keystoreV3.crypto
  * @param {string} keystoreV3.crypto.ciphertext
  * @param {object} keystoreV3.crypto.cipherparams
@@ -301,21 +323,6 @@ function encrypt(privateKey, password) {
   }, 'password')
  <Buffer 01 23 45 67 89 ab cd ef 01 23 45 67 89 ab cd ef 01 23 45 67 89 ab cd ef 01 23 45 67 89 ab cd ef>
  */
-// Constant-time Buffer comparison compatible with both Node.js and crypto-browserify
-function timingSafeBufferEqual(a, b) {
-  if (a.length !== b.length) {
-    return false;
-  }
-  if (typeof crypto.timingSafeEqual === 'function') {
-    return crypto.timingSafeEqual(a, b);
-  }
-  let diff = 0;
-  for (let i = 0; i < a.length; i += 1) {
-    diff |= a[i] ^ b[i]; // eslint-disable-line no-bitwise
-  }
-  return diff === 0;
-}
-
 function decrypt({
   version,
   address,
@@ -337,13 +344,15 @@ function decrypt({
   if (cipher !== 'aes-128-ctr') {
     throw new Error(`Unsupported cipher "${cipher}", only support "aes-128-ctr"`);
   }
-  if (!Number.isInteger(dklen) || dklen < 32) {
-    throw new Error(`Invalid kdfparams.dklen "${dklen}", must be an integer >= 32`);
+  if (!Number.isInteger(dklen) || dklen < 32 || dklen > MAX_SCRYPT_DKLEN) {
+    throw new Error(`Invalid kdfparams.dklen "${dklen}", must be an integer between 32 and ${MAX_SCRYPT_DKLEN}`);
   }
   if (
-    !Number.isInteger(n) || n <= 1 || (n & (n - 1)) !== 0 // eslint-disable-line no-bitwise
-    || !Number.isInteger(r) || r <= 0
-    || !Number.isInteger(p) || p <= 0
+    !Number.isInteger(n) || n <= 1 || n > MAX_SCRYPT_N || (n & (n - 1)) !== 0 // eslint-disable-line no-bitwise
+    || !Number.isInteger(r) || r <= 0 || r > MAX_SCRYPT_R
+    || !Number.isInteger(p) || p <= 0 || p > MAX_SCRYPT_P
+    || 128 * n * r > MAX_SCRYPT_MEMORY
+    || 128 * r * p > MAX_SCRYPT_MEMORY
   ) {
     throw new Error('Invalid scrypt kdfparams');
   }
