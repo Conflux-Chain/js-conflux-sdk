@@ -113,3 +113,146 @@ test('encrypt uses an RFC 4122 version 4 uuid as keystore id', () => {
     expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
   }
 });
+
+test('decrypt validates keystore V3 parameters and address consistency', () => {
+  const keystore = encrypt(format.hexBuffer(KEY), PASSWORD);
+
+  // Reject dklen < 32 (prevents password-independent MAC bypass when dklen <= 16)
+  const forgedMac = sign.keccak256(Buffer.from(keystore.crypto.ciphertext, 'hex')).toString('hex');
+  const dklen16Keystore = {
+    ...keystore,
+    crypto: {
+      ...keystore.crypto,
+      kdfparams: { ...keystore.crypto.kdfparams, dklen: 16 },
+      mac: forgedMac,
+    },
+  };
+  expect(() => decrypt(dklen16Keystore, 'totally-wrong-password')).toThrow('Invalid kdfparams.dklen');
+
+  const dklen17Keystore = {
+    ...keystore,
+    crypto: {
+      ...keystore.crypto,
+      kdfparams: { ...keystore.crypto.kdfparams, dklen: 17 },
+    },
+  };
+  expect(() => decrypt(dklen17Keystore, PASSWORD)).toThrow('Invalid kdfparams.dklen');
+
+  // Reject unsupported cipher
+  const gcmKeystore = {
+    ...keystore,
+    crypto: { ...keystore.crypto, cipher: 'aes-128-gcm' },
+  };
+  expect(() => decrypt(gcmKeystore, PASSWORD)).toThrow('Unsupported cipher');
+
+  // Reject invalid scrypt params (non-power-of-2, excessive dklen / n / r / p / memory)
+  const hugeDklenKeystore = {
+    ...keystore,
+    crypto: {
+      ...keystore.crypto,
+      kdfparams: { ...keystore.crypto.kdfparams, dklen: 1000000 },
+    },
+  };
+  expect(() => decrypt(hugeDklenKeystore, PASSWORD)).toThrow('Invalid kdfparams.dklen');
+
+  const badNKeystore = {
+    ...keystore,
+    crypto: {
+      ...keystore.crypto,
+      kdfparams: { ...keystore.crypto.kdfparams, n: 3 },
+    },
+  };
+  expect(() => decrypt(badNKeystore, PASSWORD)).toThrow('Invalid scrypt kdfparams');
+
+  const hugeNKeystore = {
+    ...keystore,
+    crypto: {
+      ...keystore.crypto,
+      kdfparams: { ...keystore.crypto.kdfparams, n: 2 ** 21 },
+    },
+  };
+  expect(() => decrypt(hugeNKeystore, PASSWORD)).toThrow('Invalid scrypt kdfparams');
+
+  const hugePKeystore = {
+    ...keystore,
+    crypto: {
+      ...keystore.crypto,
+      kdfparams: { ...keystore.crypto.kdfparams, p: 1000 },
+    },
+  };
+  expect(() => decrypt(hugePKeystore, PASSWORD)).toThrow('Invalid scrypt kdfparams');
+
+  const excessiveMemKeystore = {
+    ...keystore,
+    crypto: {
+      ...keystore.crypto,
+      kdfparams: { ...keystore.crypto.kdfparams, n: 2 ** 20, r: 64 },
+    },
+  };
+  expect(() => decrypt(excessiveMemKeystore, PASSWORD)).toThrow('Invalid scrypt kdfparams');
+
+  const excessiveCpuWorkKeystore = {
+    ...keystore,
+    crypto: {
+      ...keystore.crypto,
+      kdfparams: { ...keystore.crypto.kdfparams, n: 2 ** 20, r: 8, p: 64 },
+    },
+  };
+  expect(() => decrypt(excessiveCpuWorkKeystore, PASSWORD)).toThrow('Invalid scrypt kdfparams');
+
+  // Reject invalid ciphertext / iv / mac lengths
+  const emptyCiphertextKeystore = {
+    ...keystore,
+    crypto: { ...keystore.crypto, ciphertext: '' },
+  };
+  expect(() => decrypt(emptyCiphertextKeystore, PASSWORD)).toThrow('Invalid ciphertext length');
+
+  const shortCiphertextKeystore = {
+    ...keystore,
+    crypto: { ...keystore.crypto, ciphertext: '001122' },
+  };
+  expect(() => decrypt(shortCiphertextKeystore, PASSWORD)).toThrow('Invalid ciphertext length');
+
+  const badIvKeystore = {
+    ...keystore,
+    crypto: {
+      ...keystore.crypto,
+      cipherparams: { iv: '001122' },
+    },
+  };
+  expect(() => decrypt(badIvKeystore, PASSWORD)).toThrow('Invalid iv length');
+
+  const badMacKeystore = {
+    ...keystore,
+    crypto: { ...keystore.crypto, mac: '001122' },
+  };
+  expect(() => decrypt(badMacKeystore, PASSWORD)).toThrow('Invalid mac length');
+
+  // Reject mismatched keystore.address
+  const mismatchedAddrKeystore = {
+    ...keystore,
+    address: '0000000000000000000000000000000000000000',
+  };
+  expect(() => decrypt(mismatchedAddrKeystore, PASSWORD)).toThrow('Keystore address does not match decrypted private key');
+
+  // Accept Conflux 0x1-masked hex address and omitted address
+  const cfxAddrHex = privateKeyToAddress(format.hexBuffer(KEY)).toString('hex');
+  expect(format.hex(decrypt({ ...keystore, address: cfxAddrHex }, PASSWORD))).toEqual(KEY);
+  expect(format.hex(decrypt({ ...keystore, address: `0x${cfxAddrHex.toUpperCase()}` }, PASSWORD))).toEqual(KEY);
+  const { address: _omitted, ...noAddressKeystore } = keystore;
+  expect(format.hex(decrypt(noAddressKeystore, PASSWORD))).toEqual(KEY);
+});
+
+test('decrypt falls back to bytewise constant-time comparison when crypto.timingSafeEqual is unavailable', () => {
+  const crypto = require('crypto'); // eslint-disable-line global-require
+  const keystore = encrypt(format.hexBuffer(KEY), PASSWORD);
+  const original = crypto.timingSafeEqual;
+
+  try {
+    crypto.timingSafeEqual = undefined;
+    expect(format.hex(decrypt(keystore, PASSWORD))).toEqual(KEY);
+    expect(() => decrypt(keystore, 'WRONG_PASSWORD')).toThrow('Key derivation failed, possibly wrong password!');
+  } finally {
+    crypto.timingSafeEqual = original;
+  }
+});

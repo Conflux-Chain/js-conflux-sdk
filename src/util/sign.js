@@ -258,11 +258,33 @@ function encrypt(privateKey, password) {
   };
 }
 
+// Constant-time Buffer comparison compatible with both Node.js and crypto-browserify
+function timingSafeBufferEqual(a, b) {
+  if (a.length !== b.length) {
+    return false;
+  }
+  if (typeof crypto.timingSafeEqual === 'function') {
+    return crypto.timingSafeEqual(a, b);
+  }
+  let diff = 0;
+  for (let i = 0; i < a.length; i += 1) {
+    diff |= a[i] ^ b[i]; // eslint-disable-line no-bitwise
+  }
+  return diff === 0;
+}
+
+const MAX_SCRYPT_DKLEN = 64;
+const MAX_SCRYPT_N = 2 ** 20; // 1,048,576 (accepts standard geth N=262144 and stays within 32-bit int)
+const MAX_SCRYPT_R = 64;
+const MAX_SCRYPT_P = 64;
+const MAX_SCRYPT_COST = 1024 * 1024 * 1024; // 1 GiB upper bound on combined memory/CPU work (128 * n * r * p)
+
 /**
  * Decrypt account encrypt info.
  *
  * @param {object} keystoreV3
  * @param {number} keystoreV3.version
+ * @param {string} [keystoreV3.address]
  * @param {object} keystoreV3.crypto
  * @param {string} keystoreV3.crypto.ciphertext
  * @param {object} keystoreV3.crypto.cipherparams
@@ -303,6 +325,7 @@ function encrypt(privateKey, password) {
  */
 function decrypt({
   version,
+  address,
   crypto: {
     ciphertext,
     cipherparams: { iv },
@@ -318,6 +341,20 @@ function decrypt({
   if (kdf !== 'scrypt') {
     throw new Error(`Unsupported kdf "${kdf}", only support "scrypt"`);
   }
+  if (cipher !== 'aes-128-ctr') {
+    throw new Error(`Unsupported cipher "${cipher}", only support "aes-128-ctr"`);
+  }
+  if (!Number.isInteger(dklen) || dklen < 32 || dklen > MAX_SCRYPT_DKLEN) {
+    throw new Error(`Invalid kdfparams.dklen "${dklen}", must be an integer between 32 and ${MAX_SCRYPT_DKLEN}`);
+  }
+  if (
+    !Number.isInteger(n) || n <= 1 || n > MAX_SCRYPT_N || (n & (n - 1)) !== 0 // eslint-disable-line no-bitwise
+    || !Number.isInteger(r) || r <= 0 || r > MAX_SCRYPT_R
+    || !Number.isInteger(p) || p <= 0 || p > MAX_SCRYPT_P
+    || 128 * n * r * p > MAX_SCRYPT_COST
+  ) {
+    throw new Error('Invalid scrypt kdfparams');
+  }
 
   password = Buffer.from(password);
   ciphertext = Buffer.from(ciphertext, 'hex');
@@ -325,11 +362,40 @@ function decrypt({
   salt = Buffer.from(salt, 'hex');
   mac = Buffer.from(mac, 'hex');
 
+  if (ciphertext.length !== 32) {
+    throw new Error(`Invalid ciphertext length ${ciphertext.length}, expected 32 bytes`);
+  }
+  if (iv.length !== 16) {
+    throw new Error(`Invalid iv length ${iv.length}, expected 16 bytes`);
+  }
+  if (mac.length !== 32) {
+    throw new Error(`Invalid mac length ${mac.length}, expected 32 bytes`);
+  }
+
   const derived = scrypt(password, salt, n, r, p, dklen);
-  if (!keccak256(Buffer.concat([derived.slice(16, 32), ciphertext])).equals(mac)) {
+  const derivedMac = keccak256(Buffer.concat([derived.slice(16, 32), ciphertext]));
+  if (!timingSafeBufferEqual(derivedMac, mac)) {
     throw new Error('Key derivation failed, possibly wrong password!');
   }
-  return crypto.createDecipheriv(cipher, derived.slice(0, 16), iv).update(ciphertext);
+
+  const decipher = crypto.createDecipheriv(cipher, derived.slice(0, 16), iv);
+  const privateKey = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
+
+  if (privateKey.length !== 32) {
+    throw new Error(`Invalid decrypted private key length ${privateKey.length}, expected 32 bytes`);
+  }
+
+  if (typeof address === 'string' && address.length > 0) {
+    const expectedAddress = address.toLowerCase().replace(/^0x/, '');
+    const publicKey = privateKeyToPublicKey(privateKey);
+    const ethAddress = keccak256(publicKey).slice(-20).toString('hex');
+    const cfxAddress = publicKeyToAddress(publicKey).toString('hex');
+    if (expectedAddress !== ethAddress && expectedAddress !== cfxAddress) {
+      throw new Error('Keystore address does not match decrypted private key');
+    }
+  }
+
+  return privateKey;
 }
 
 module.exports = {
