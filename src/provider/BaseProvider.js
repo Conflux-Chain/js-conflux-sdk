@@ -2,6 +2,26 @@
 const EventEmitter = require('events');
 const RPCError = require('./RPCError');
 
+function sanitizeParams(method, params) {
+  if (method === 'cfx_sendTransaction' && Array.isArray(params) && params.length >= 2) {
+    const sanitized = params.slice();
+    sanitized[1] = '***';
+    return sanitized;
+  }
+  return params;
+}
+
+function sanitizeRpcPayload(payload) {
+  if (!payload || typeof payload !== 'object') {
+    return payload;
+  }
+  const sanitizedParams = sanitizeParams(payload.method, payload.params);
+  if (sanitizedParams === payload.params) {
+    return payload;
+  }
+  return { ...payload, params: sanitizedParams };
+}
+
 class BaseProvider extends EventEmitter {
   /**
 
@@ -76,14 +96,15 @@ class BaseProvider extends EventEmitter {
   async request({ method, params = [] }) {
     const startTime = Date.now();
     const data = { jsonrpc: '2.0', id: this.requestId(), method, params };
+    const safeData = sanitizeRpcPayload(data);
 
     const { result, error } = await this._request(data);
 
     if (error) {
-      this.logger.error({ data, error, duration: Date.now() - startTime });
-      throw new RPCError(error, { method, params });
+      this.logger.error({ data: safeData, error, duration: Date.now() - startTime });
+      throw new RPCError(error, { method, params: safeData.params });
     } else {
-      this.logger.info({ data, result, duration: Date.now() - startTime });
+      this.logger.info({ data: safeData, result, duration: Date.now() - startTime });
     }
 
     return result;
@@ -140,11 +161,35 @@ class BaseProvider extends EventEmitter {
 
     const startTime = Date.now();
     const dataArray = array.map(data => ({ jsonrpc: '2.0', id: this.requestId(), ...data }));
+    const safeDataArray = dataArray.map(sanitizeRpcPayload);
 
     const returnArray = await this._requestBatch(dataArray);
 
-    this.logger.info({ dataArray, returnArray, duration: Date.now() - startTime });
-    return returnArray.map(({ result, error }, i) => (error ? new RPCError(error, array[i]) : result));
+    this.logger.info({ dataArray: safeDataArray, returnArray, duration: Date.now() - startTime });
+
+    if (!Array.isArray(returnArray)) {
+      throw new Error('Invalid batch response: expected an array');
+    }
+
+    const responseById = new Map();
+    for (let i = 0; i < returnArray.length; i += 1) {
+      const item = returnArray[i];
+      if (!item || typeof item !== 'object' || item.id === undefined || item.id === null) {
+        throw new Error('Invalid batch response item: missing id');
+      }
+      if (responseById.has(item.id)) {
+        throw new Error(`Duplicate batch response id "${item.id}"`);
+      }
+      responseById.set(item.id, item);
+    }
+
+    return dataArray.map((req, i) => {
+      if (!responseById.has(req.id)) {
+        throw new Error(`Missing batch response for id "${req.id}"`);
+      }
+      const { result, error } = responseById.get(req.id);
+      return error ? new RPCError(error, sanitizeRpcPayload(array[i])) : result;
+    });
   }
 
   close() {}
