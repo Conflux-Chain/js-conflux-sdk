@@ -123,7 +123,7 @@ class BatchRequester {
         // prepare nonce
         const from = req.params[0].from;
         let _nonce = req.params[0].nonce;
-        if (!_nonce || this._isNonceUsed(from, _nonce)) {
+        if (_nonce === undefined || _nonce === null || this._isNonceUsed(from, _nonce)) {
           _nonce = await this._getNextNonce(from);
           req.params[0].nonce = _nonce;
         }
@@ -201,7 +201,7 @@ class BatchRequester {
 
   async _getNextNonce(from) {
     let _nonce = this.accountNextNonces[from];
-    if (!_nonce) {
+    if (_nonce === undefined) {
       _nonce = await this.conflux.advanced.getNextUsableNonce(from);
     }
     //
