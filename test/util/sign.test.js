@@ -155,7 +155,19 @@ test('decrypt validates keystore V3 parameters and address consistency', () => {
   };
   expect(() => decrypt(badNKeystore, PASSWORD)).toThrow('Invalid scrypt kdfparams');
 
-  // Reject invalid iv / mac lengths
+  // Reject invalid ciphertext / iv / mac lengths
+  const emptyCiphertextKeystore = {
+    ...keystore,
+    crypto: { ...keystore.crypto, ciphertext: '' },
+  };
+  expect(() => decrypt(emptyCiphertextKeystore, PASSWORD)).toThrow('Invalid ciphertext length');
+
+  const shortCiphertextKeystore = {
+    ...keystore,
+    crypto: { ...keystore.crypto, ciphertext: '001122' },
+  };
+  expect(() => decrypt(shortCiphertextKeystore, PASSWORD)).toThrow('Invalid ciphertext length');
+
   const badIvKeystore = {
     ...keystore,
     crypto: {
@@ -184,4 +196,18 @@ test('decrypt validates keystore V3 parameters and address consistency', () => {
   expect(format.hex(decrypt({ ...keystore, address: `0x${cfxAddrHex.toUpperCase()}` }, PASSWORD))).toEqual(KEY);
   const { address: _omitted, ...noAddressKeystore } = keystore;
   expect(format.hex(decrypt(noAddressKeystore, PASSWORD))).toEqual(KEY);
+});
+
+test('decrypt falls back to bytewise constant-time comparison when crypto.timingSafeEqual is unavailable', () => {
+  const crypto = require('crypto'); // eslint-disable-line global-require
+  const keystore = encrypt(format.hexBuffer(KEY), PASSWORD);
+  const original = crypto.timingSafeEqual;
+
+  try {
+    crypto.timingSafeEqual = undefined;
+    expect(format.hex(decrypt(keystore, PASSWORD))).toEqual(KEY);
+    expect(() => decrypt(keystore, 'WRONG_PASSWORD')).toThrow('Key derivation failed, possibly wrong password!');
+  } finally {
+    crypto.timingSafeEqual = original;
+  }
 });

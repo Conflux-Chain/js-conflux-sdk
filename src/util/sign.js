@@ -301,6 +301,21 @@ function encrypt(privateKey, password) {
   }, 'password')
  <Buffer 01 23 45 67 89 ab cd ef 01 23 45 67 89 ab cd ef 01 23 45 67 89 ab cd ef 01 23 45 67 89 ab cd ef>
  */
+// Constant-time Buffer comparison compatible with both Node.js and crypto-browserify
+function timingSafeBufferEqual(a, b) {
+  if (a.length !== b.length) {
+    return false;
+  }
+  if (typeof crypto.timingSafeEqual === 'function') {
+    return crypto.timingSafeEqual(a, b);
+  }
+  let diff = 0;
+  for (let i = 0; i < a.length; i += 1) {
+    diff |= a[i] ^ b[i]; // eslint-disable-line no-bitwise
+  }
+  return diff === 0;
+}
+
 function decrypt({
   version,
   address,
@@ -339,6 +354,9 @@ function decrypt({
   salt = Buffer.from(salt, 'hex');
   mac = Buffer.from(mac, 'hex');
 
+  if (ciphertext.length !== 32) {
+    throw new Error(`Invalid ciphertext length ${ciphertext.length}, expected 32 bytes`);
+  }
   if (iv.length !== 16) {
     throw new Error(`Invalid iv length ${iv.length}, expected 16 bytes`);
   }
@@ -348,14 +366,18 @@ function decrypt({
 
   const derived = scrypt(password, salt, n, r, p, dklen);
   const derivedMac = keccak256(Buffer.concat([derived.slice(16, 32), ciphertext]));
-  if (!crypto.timingSafeEqual(derivedMac, mac)) {
+  if (!timingSafeBufferEqual(derivedMac, mac)) {
     throw new Error('Key derivation failed, possibly wrong password!');
   }
 
   const decipher = crypto.createDecipheriv(cipher, derived.slice(0, 16), iv);
   const privateKey = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
 
-  if (typeof address === 'string' && address.length > 0 && privateKey.length === 32) {
+  if (privateKey.length !== 32) {
+    throw new Error(`Invalid decrypted private key length ${privateKey.length}, expected 32 bytes`);
+  }
+
+  if (typeof address === 'string' && address.length > 0) {
     const expectedAddress = address.toLowerCase().replace(/^0x/, '');
     const publicKey = privateKeyToPublicKey(privateKey);
     const ethAddress = keccak256(publicKey).slice(-20).toString('hex');
