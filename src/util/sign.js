@@ -277,7 +277,7 @@ const MAX_SCRYPT_DKLEN = 64;
 const MAX_SCRYPT_N = 2 ** 20; // 1,048,576 (accepts standard geth N=262144 and stays within 32-bit int)
 const MAX_SCRYPT_R = 64;
 const MAX_SCRYPT_P = 64;
-const MAX_SCRYPT_MEMORY = 1024 * 1024 * 1024; // 1 GiB upper bound on 128 * n * r and 128 * r * p
+const MAX_SCRYPT_COST = 1024 * 1024 * 1024; // 1 GiB upper bound on combined memory/CPU work (128 * n * r * p)
 
 /**
  * Decrypt account encrypt info.
@@ -351,8 +351,7 @@ function decrypt({
     !Number.isInteger(n) || n <= 1 || n > MAX_SCRYPT_N || (n & (n - 1)) !== 0 // eslint-disable-line no-bitwise
     || !Number.isInteger(r) || r <= 0 || r > MAX_SCRYPT_R
     || !Number.isInteger(p) || p <= 0 || p > MAX_SCRYPT_P
-    || 128 * n * r > MAX_SCRYPT_MEMORY
-    || 128 * r * p > MAX_SCRYPT_MEMORY
+    || 128 * n * r * p > MAX_SCRYPT_COST
   ) {
     throw new Error('Invalid scrypt kdfparams');
   }

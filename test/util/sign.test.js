@@ -191,6 +191,15 @@ test('decrypt validates keystore V3 parameters and address consistency', () => {
   };
   expect(() => decrypt(excessiveMemKeystore, PASSWORD)).toThrow('Invalid scrypt kdfparams');
 
+  const excessiveCpuWorkKeystore = {
+    ...keystore,
+    crypto: {
+      ...keystore.crypto,
+      kdfparams: { ...keystore.crypto.kdfparams, n: 2 ** 20, r: 8, p: 64 },
+    },
+  };
+  expect(() => decrypt(excessiveCpuWorkKeystore, PASSWORD)).toThrow('Invalid scrypt kdfparams');
+
   // Reject invalid ciphertext / iv / mac lengths
   const emptyCiphertextKeystore = {
     ...keystore,
