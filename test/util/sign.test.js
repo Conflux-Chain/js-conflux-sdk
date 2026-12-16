@@ -73,6 +73,7 @@ test('encrypt and decrypt', () => {
   expect(keystore.version).toEqual(3);
   expect(lodash.isString(keystore.id)).toEqual(true);
   expect(/^[0-9a-f]{40}$/.test(keystore.address)).toEqual(true);
+  expect(keystore.address).toEqual(format.hexAddress(ADDRESS).slice(2));
   expect(lodash.isPlainObject(keystore.crypto)).toEqual(true);
   expect(/^[0-9a-f]{64}$/.test(keystore.crypto.ciphertext)).toEqual(true);
 
@@ -90,6 +91,16 @@ test('encrypt and decrypt', () => {
 
   const key = format.hex(decrypt(keystore, PASSWORD));
   expect(key).toEqual(KEY);
+
+  // Legacy keystore with non-0x1 Ethereum-format address can still be decrypted
+  const keyWithNon1Nibble = '0x0000000000000000000000000000000000000000000000000000000000000001';
+  const ks2 = encrypt(format.hexBuffer(keyWithNon1Nibble), PASSWORD);
+  const expectedCoreHex = privateKeyToAddress(format.hexBuffer(keyWithNon1Nibble)).toString('hex');
+  const legacyEthHex = sign.keccak256(privateKeyToPublicKey(format.hexBuffer(keyWithNon1Nibble))).slice(-20).toString('hex');
+  expect(ks2.address).toEqual(expectedCoreHex);
+  expect(ks2.address.startsWith('1')).toEqual(true);
+  expect(legacyEthHex.startsWith('1')).toEqual(false);
+  expect(format.hex(decrypt({ ...ks2, address: legacyEthHex }, PASSWORD))).toEqual(keyWithNon1Nibble);
 
   expect(() => decrypt(keystore, 'WRONG_PASSWORD')).toThrow('Key derivation failed, possibly wrong password!');
 });
