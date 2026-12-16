@@ -1,4 +1,4 @@
-const { alignBuffer } = require('../../util');
+const { alignBuffer, assert, validAddressPrefix } = require('../../util');
 const format = require('../../util/format');
 const BaseCoder = require('./BaseCoder');
 
@@ -20,7 +20,16 @@ class AddressCoder extends BaseCoder {
    * @return {Buffer}
    */
   encode(address) {
-    return alignBuffer(format.hexBuffer(format.hexAddress(address)));
+    const addressBuf = format.hexBuffer(format.hexAddress(address));
+    if (this.networkId !== undefined && this.networkId !== null) {
+      assert(validAddressPrefix(addressBuf), {
+        message: 'invalid Core Space address prefix',
+        expect: '0x0, 0x1, or 0x8 prefix',
+        got: address,
+        coder: this,
+      });
+    }
+    return alignBuffer(addressBuf);
   }
 
   /**
