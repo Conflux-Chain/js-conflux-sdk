@@ -160,13 +160,19 @@ class BatchRequester {
       const req = this.requests[i];
 
       if (req.method === SEND_TX_METHOD && req.params[0]) {
-        if (!req.params[0].gas || !req.params[0].storageLimit) {
+        const missingGas = req.params[0].gas === undefined || req.params[0].gas === null;
+        const missingStorageLimit = req.params[0].storageLimit === undefined || req.params[0].storageLimit === null;
+        if (missingGas || missingStorageLimit) {
           const {
             gasLimit,
             storageCollateralized,
           } = await this.conflux.cfx.estimateGasAndCollateral(req.params[0]);
-          req.params[0].gas = gasLimit;
-          req.params[0].storageLimit = storageCollateralized;
+          if (missingGas) {
+            req.params[0].gas = gasLimit;
+          }
+          if (missingStorageLimit) {
+            req.params[0].storageLimit = storageCollateralized;
+          }
         }
       }
     }
@@ -200,6 +206,7 @@ class BatchRequester {
   }
 
   async _getNextNonce(from) {
+    from = format.address(from, this.conflux.networkId);
     let _nonce = this.accountNextNonces[from];
     if (_nonce === undefined) {
       _nonce = await this.conflux.advanced.getNextUsableNonce(from);
