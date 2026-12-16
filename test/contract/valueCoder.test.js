@@ -74,6 +74,25 @@ test('address', () => {
   testDecode(coder, 'cfxtest:aaawgvnhveawgvnhveawgvnhveawgvnhvey1umfzwp',
     '0xffffffffffffffffffffffff0123456789012345678901234567890123456789',
   );
+
+  // Core Space contract calls (networkId set) reject hex addresses with invalid type nibble
+  expect(() => coder.encode('0x2cAD0B19Bb29D4674531D6f115237E16AFcE377c')).toThrow('invalid Core Space address prefix');
+  // Valid Core Space hex prefixes (0x0, 0x1, 0x8) encode normally
+  testEncode(coder, '0x1cad0b19bb29d4674531d6f115237e16afce377c',
+    '0x0000000000000000000000001cad0b19bb29d4674531d6f115237e16afce377c',
+  );
+  testEncode(coder, '0x8cad0b19bb29d4674531d6f115237e16afce377c',
+    '0x0000000000000000000000008cad0b19bb29d4674531d6f115237e16afce377c',
+  );
+  testEncode(coder, '0x0000000000000000000000000000000000000000',
+    '0x0000000000000000000000000000000000000000000000000000000000000000',
+  );
+
+  // Standalone ABI coder without networkId still allows arbitrary Ethereum/eSpace addresses
+  const standaloneCoder = valueCoder({ type: 'address' });
+  testEncode(standaloneCoder, '0x2cAD0B19Bb29D4674531D6f115237E16AFcE377c',
+    '0x0000000000000000000000002cad0b19bb29d4674531d6f115237e16afce377c',
+  );
 });
 
 describe('number', () => {
