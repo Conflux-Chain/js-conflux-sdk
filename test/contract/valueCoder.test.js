@@ -349,12 +349,22 @@ describe('array', () => {
       }
     });
 
-    test('empty arrays do not walk the abi of their items', () => {
-      const coder = valueCoder({ type: 'tuple[]', components: [{ type: 'uint256' }] });
-      const getCoders = jest.fn(() => []);
-      Object.defineProperty(coder.coder, 'coders', { get: getCoders });
-      expect(coder.decode(new HexStream(`0x${word(0)}`))).toEqual([]);
-      expect(getCoders).not.toHaveBeenCalled();
+    test('zero-width items are reserved before nested arrays are decoded', () => {
+      const coder = valueCoder({ type: 'tuple[65536][65536][65536]', components });
+      const decodeInner = jest.spyOn(coder.coder.coder, 'decode');
+      expect(() => coder.decode(new HexStream('0x'))).toThrow(message);
+      expect(decodeInner).not.toHaveBeenCalled();
+    });
+
+    test('headWords is known when the coder is created', () => {
+      const headWords = (type, items) => valueCoder({ type, components: items }).headWords;
+      expect(headWords('uint256[2][3]')).toEqual(6);
+      expect(headWords('uint256[2][]')).toEqual(1);
+      expect(headWords('string[2]')).toEqual(1);
+      expect(headWords('tuple[2]', [{ type: 'uint8' }, { type: 'bytes4[3]' }])).toEqual(8);
+      expect(headWords('tuple', [{ type: 'uint8' }, { type: 'bytes' }])).toEqual(1);
+      expect(headWords('tuple[2]', [])).toEqual(0);
+      expect(headWords('[2]')).toEqual(0);
     });
 
     test('zero-width items are limited across all arrays of one stream', () => {

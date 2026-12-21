@@ -3,35 +3,13 @@ const { WORD_CHARS } = require('../../CONST');
 const { assert } = require('../../util');
 const format = require('../../util/format');
 const BaseCoder = require('./BaseCoder');
-const NullCoder = require('./NullCoder');
 const { uIntCoder } = require('./IntegerCoder');
 const { pack, unpack } = require('./TupleCoder');
 
 const MAX_DECODE_ARRAY_LENGTH = 2 ** 20;
 
-function staticHeadWords(coder) {
-  if (coder.dynamic) {
-    return 1;
-  }
-
-  if (Array.isArray(coder.coders)) {
-    return lodash.sum(coder.coders.map(staticHeadWords));
-  }
-
-  if (coder.coder && coder.size !== undefined) {
-    return coder.size * staticHeadWords(coder.coder);
-  }
-
-  return coder instanceof NullCoder ? 0 : 1;
-}
-
 function assertDecodeLength(length, stream, coder) {
-  if (length === 0) {
-    return; // don't walk the abi of the items for every empty array
-  }
-
-  const elementWords = staticHeadWords(coder.coder);
-  const requiredWords = length * elementWords;
+  const requiredWords = length === 0 ? 0 : length * coder.coder.headWords; // headWords can be Infinity
   const remainingWords = Math.floor((stream.string.length - stream.index) / WORD_CHARS);
   assert(requiredWords <= remainingWords, {
     message: 'array length exceeds available data',
@@ -41,18 +19,16 @@ function assertDecodeLength(length, stream, coder) {
     index: stream.index, // the whole stream can be very large, don't put it in the message
   });
 
-  // Zero-width items are not bounded by the size of the data. They are counted when they are decoded (see `unpack`),
-  // this only rejects the length before the array is allocated.
-  if (elementWords === 0) {
-    stream.assertZeroWidthItems(length, coder);
-  }
-
   assert(length <= MAX_DECODE_ARRAY_LENGTH, {
     message: 'array length exceeds max decode limit',
     expect: `<=${MAX_DECODE_ARRAY_LENGTH}`,
     got: length,
     coder,
   });
+
+  if (coder.coder.headWords === 0) {
+    stream.reserveZeroWidthItems(length, coder);
+  }
 }
 
 class ArrayCoder extends BaseCoder {
@@ -85,6 +61,7 @@ class ArrayCoder extends BaseCoder {
     this.size = size;
     this.coder = coder;
     this.dynamic = Boolean(size === undefined) || coder.dynamic;
+    this.headWords = this.dynamic ? 1 : size * coder.headWords;
   }
 
   /**

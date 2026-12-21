@@ -9,6 +9,11 @@ class NullCoder extends BaseCoder {
     return new this({ ...options, type: 'null' });
   }
 
+  constructor(options) {
+    super(options);
+    this.headWords = 0;
+  }
+
   /**
    * @param {null} value
    * @return {Buffer}

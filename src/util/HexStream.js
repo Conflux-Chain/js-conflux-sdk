@@ -17,21 +17,16 @@ class HexStream {
   }
 
   /**
-   * Assert that `count` more zero-width items can be decoded from this stream.
+   * Reserve zero-width items before they are allocated and decoded.
    */
-  assertZeroWidthItems(count, coder) {
-    const total = this.zeroWidthItems + count;
-    assert(total <= MAX_ZERO_WIDTH_ITEMS, {
+  reserveZeroWidthItems(count, coder) {
+    this.zeroWidthItems += count;
+    assert(this.zeroWidthItems <= MAX_ZERO_WIDTH_ITEMS, {
       message: 'zero-width array items exceed max decode limit',
       expect: `<=${MAX_ZERO_WIDTH_ITEMS}`,
-      got: total,
+      got: this.zeroWidthItems,
       coder,
     });
-  }
-
-  countZeroWidthItem(coder) {
-    this.assertZeroWidthItems(1, coder);
-    this.zeroWidthItems += 1;
   }
 
   read(length, alignLeft = false) {

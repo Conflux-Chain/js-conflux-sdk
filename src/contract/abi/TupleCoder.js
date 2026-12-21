@@ -56,14 +56,9 @@ function unpack(coders, stream) {
     if (coder.dynamic) {
       const offset = format.uInt(uIntCoder.decode(stream)); // XXX: BigInt => Number, for length is enough.
       return new Pointer(startIndex + offset * 2);
+    } else {
+      return coder.decode(stream);
     }
-
-    const index = stream.index;
-    const value = coder.decode(stream);
-    if (stream.index === index) {
-      stream.countZeroWidthItem(coder);
-    }
-    return value;
   });
 
   lodash.zip(coders, array)
@@ -98,6 +93,8 @@ class TupleCoder extends BaseCoder {
     this.size = coders.length;
     this.coders = coders;
     this.dynamic = lodash.some(coders, coder => coder.dynamic);
+    this.headWords = this.dynamic ? 1 : lodash.sumBy(coders, 'headWords');
+    this.zeroWidthItems = coders.filter(coder => coder.headWords === 0).length;
     this.names = coders.map((coder, index) => coder.name || `${index}`);
     /** @type {object} */
     this.NamedTuple = namedTuple(...this.names);
@@ -134,6 +131,7 @@ class TupleCoder extends BaseCoder {
    * @return {NamedTuple}
    */
   decode(stream) {
+    stream.reserveZeroWidthItems(this.zeroWidthItems, this);
     const array = unpack(this.coders, stream);
     return new this.NamedTuple(...array);
   }
