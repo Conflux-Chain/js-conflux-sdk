@@ -99,6 +99,12 @@ class PendingTransaction {
     for (let lastTime = startTime; lastTime < startTime + timeout; lastTime = Date.now()) {
       const receipt = await this.conflux.getTransactionReceipt(transactionHash);
       if (receipt) {
+        if (
+          typeof receipt.transactionHash !== 'string'
+          || receipt.transactionHash.toLowerCase() !== String(transactionHash).toLowerCase()
+        ) {
+          throw new Error(`transaction "${transactionHash}" receipt hash mismatch, got "${receipt.transactionHash}"`);
+        }
         if (receipt.outcomeStatus !== 0) {
           throw new Error(`transaction "${transactionHash}" executed failed, outcomeStatus ${receipt.outcomeStatus}`);
         }
@@ -130,7 +136,7 @@ class PendingTransaction {
     for (let lastTime = startTime; lastTime < startTime + timeout; lastTime = Date.now()) {
       const receipt = await this.executed({ delta, timeout }); // must get receipt every time, cause blockHash might change
       const risk = await this.conflux.getConfirmationRiskByHash(receipt.blockHash);
-      if (risk <= threshold) {
+      if (risk !== null && risk !== undefined && risk <= threshold) {
         return receipt;
       }
 
