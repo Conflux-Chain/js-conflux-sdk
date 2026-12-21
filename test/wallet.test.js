@@ -80,6 +80,20 @@ test('addPrivateKey', async () => {
   expect(JSON.stringify(account)).toEqual(JSON.stringify(ADDRESS));
 });
 
+test('addPrivateKey does not leak malformed private key in error message', () => {
+  const badKey = `${PRIVATE_KEY}\n`;
+  let err;
+  try {
+    conflux.wallet.addPrivateKey(badKey);
+  } catch (e) {
+    err = e;
+  }
+  expect(err).toBeDefined();
+  expect(err.message).toEqual('invalid private key format');
+  expect(err.message).not.toContain(PRIVATE_KEY.slice(2, 18));
+  expect(err.message).not.toContain(PRIVATE_KEY.slice(-16));
+});
+
 test('addKeystore', async () => {
   const account = conflux.wallet.addKeystore(KEYSTORE, PASSWORD, CONST.TESTNET_ID);
   expect(conflux.wallet.has(ADDRESS)).toEqual(true);

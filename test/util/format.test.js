@@ -171,7 +171,15 @@ test('hex64', () => {
   expect(() => format.hex64(HEX_40)).toThrow('not match "hex64"');
 
   expect(format.privateKey(HEX_64)).toEqual(HEX_64);
-  expect(() => format.privateKey(HEX_40)).toThrow('not match "hex64"');
+  expect(() => format.privateKey(HEX_40)).toThrow('invalid private key format');
+  let errMsg = '';
+  try {
+    format.privateKey(`${HEX_64}\n`);
+  } catch (e) {
+    errMsg = e.message;
+  }
+  expect(errMsg).toEqual('invalid private key format');
+  expect(errMsg).not.toContain(HEX_64.slice(2, 18));
 
   expect(format.blockHash(HEX_64)).toEqual(HEX_64);
   expect(() => format.blockHash(HEX_40)).toThrow('not match "hex64"');
