@@ -4,6 +4,7 @@ const { server: WebSocketServer } = require('websocket');
 const providerFactory = require('../src/provider');
 const HttpProvider = require('../src/provider/HttpProvider');
 const WebSocketProvider = require('../src/provider/WebSocketProvider');
+const WechatProvider = require('../src/provider/WechatProvider');
 const RPCError = require('../src/provider/RPCError');
 
 const HTTP_URL = 'http://main.confluxrpc.org';
@@ -69,9 +70,11 @@ test.skip('WebSocketProvider', async () => {
 describe('HttpProvider retry behavior', () => {
   let server;
   let postCount;
+  let errorStatus;
 
   beforeEach(async () => {
     postCount = 0;
+    errorStatus = 500;
     server = http.createServer((req, res) => {
       let body = '';
       req.on('data', chunk => {
@@ -80,7 +83,7 @@ describe('HttpProvider retry behavior', () => {
       req.on('end', () => {
         postCount += 1;
         if (postCount === 1) {
-          res.writeHead(500, { 'Content-Type': 'application/json' });
+          res.writeHead(errorStatus, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ error: 'temporary server error' }));
           return;
         }
@@ -135,6 +138,132 @@ describe('HttpProvider retry behavior', () => {
     const result = await provider.call('cfx_epochNumber');
     expect(result).toEqual('0x1');
     expect(postCount).toEqual(2);
+  });
+
+  test.each([
+    'cfx_sendRawTransaction',
+    'eth_sendRawTransaction',
+  ])('does not retry %s on HTTP 502', async method => {
+    errorStatus = 502;
+    const provider = new HttpProvider({
+      url: `http://127.0.0.1:${server.address().port}`,
+      retry: 2,
+      timeout: 5000,
+    });
+
+    await expect(provider.call(method, '0x01')).rejects.toThrow();
+    expect(postCount).toEqual(1);
+  });
+
+  test('does not retry batch requests containing cfx_sendRawTransaction on HTTP 502', async () => {
+    errorStatus = 502;
+    const provider = new HttpProvider({
+      url: `http://127.0.0.1:${server.address().port}`,
+      retry: 2,
+      timeout: 5000,
+    });
+
+    await expect(provider.batch([
+      { method: 'cfx_epochNumber', params: [] },
+      { method: 'cfx_sendRawTransaction', params: ['0x01'] },
+    ])).rejects.toThrow();
+    expect(postCount).toEqual(1);
+  });
+});
+
+describe('WechatProvider retry behavior', () => {
+  let originalWx;
+  let requestCount;
+
+  beforeEach(() => {
+    originalWx = global.wx;
+    requestCount = 0;
+    global.wx = {
+      request: ({ data, success, fail }) => {
+        requestCount += 1;
+        if (requestCount === 1) {
+          fail();
+          return;
+        }
+        if (Array.isArray(data)) {
+          success({
+            data: data.map(item => ({ jsonrpc: '2.0', id: item.id, result: '0x1' })),
+          });
+        } else {
+          success({
+            data: { jsonrpc: '2.0', id: data.id, result: '0x1' },
+          });
+        }
+      },
+    };
+  });
+
+  afterEach(() => {
+    if (originalWx === undefined) {
+      delete global.wx;
+    } else {
+      global.wx = originalWx;
+    }
+  });
+
+  test.each([
+    ['cfx_sendTransaction', [{ from: 'a', to: 'b', value: '0x1' }]],
+    ['cfx_sendRawTransaction', ['0x01']],
+    ['eth_sendTransaction', [{ from: 'a', to: 'b', value: '0x1' }]],
+    ['eth_sendRawTransaction', ['0x01']],
+    ['personal_sendTransaction', [{ from: 'a', to: 'b', value: '0x1' }, 'pass']],
+  ])('does not retry %s when wx.request fails', async (method, params) => {
+    const provider = new WechatProvider({
+      url: 'https://example.com',
+      retry: 2,
+      timeout: 5000,
+    });
+
+    await expect(provider.call(method, ...params)).rejects.toThrow('SendWechatRequestError');
+    expect(requestCount).toEqual(1);
+  });
+
+  test.each([
+    ['cfx_sendTransaction', [{ from: 'a', to: 'b', value: '0x1' }]],
+    ['cfx_sendRawTransaction', ['0x01']],
+  ])('does not retry batch requests containing %s when wx.request fails', async (method, params) => {
+    const provider = new WechatProvider({
+      url: 'https://example.com',
+      retry: 2,
+      timeout: 5000,
+    });
+
+    await expect(provider.batch([
+      { method: 'cfx_epochNumber', params: [] },
+      { method, params },
+    ])).rejects.toThrow('SendWechatRequestError');
+    expect(requestCount).toEqual(1);
+  });
+
+  test('still retries idempotent read methods when wx.request fails', async () => {
+    const provider = new WechatProvider({
+      url: 'https://example.com',
+      retry: 1,
+      timeout: 5000,
+    });
+
+    const result = await provider.call('cfx_epochNumber');
+    expect(result).toEqual('0x1');
+    expect(requestCount).toEqual(2);
+  });
+
+  test('still retries idempotent batch requests when wx.request fails', async () => {
+    const provider = new WechatProvider({
+      url: 'https://example.com',
+      retry: 1,
+      timeout: 5000,
+    });
+
+    const result = await provider.batch([
+      { method: 'cfx_epochNumber', params: [] },
+    ]);
+    expect(result).toEqual(['0x1']);
+    expect(requestCount).toEqual(2);
   });
 });
 

@@ -1,4 +1,5 @@
 const BaseProvider = require('./BaseProvider');
+const { hasNonIdempotentMethod } = require('./idempotency');
 
 /**
  * Wechat provider
@@ -6,7 +7,7 @@ const BaseProvider = require('./BaseProvider');
 class WechatProvider extends BaseProvider {
   async _doRequest(data) {
     return new Promise((resolve, reject) => {
-      let retryCount = this.retry;
+      let retryCount = hasNonIdempotentMethod(data) ? 0 : this.retry;
       const sendRequest = () => {
         wx.request({
           method: 'POST',
