@@ -1,4 +1,5 @@
 const { Transaction, format, sign } = require('../src');
+const rlp = require('../src/util/rlp');
 const KEY = require('./index').TEST_KEY;
 
 const ADDRESS = 'cfxtest:aasm4c231py7j34fghntcfkdt2nm9xv1tu6jd3r1s7';
@@ -139,6 +140,39 @@ test('starts with 0x00', () => {
 
   expect(transaction.s).toEqual('0x233f41b647de5846856106a8bc0fb67ba4dc3c184d328e565547928adedc8f3c');
   expect(transaction.serialize()).toEqual('0xf863df7f01825208940123456789012345678901234567890123456789808080018001a0bde07fe87c58cf83c50a4787c637a05a521d5f8372bd8acb207504e8af2daee4a0233f41b647de5846856106a8bc0fb67ba4dc3c184d328e565547928adedc8f3c');
+});
+
+test.each([
+  ['legacy', { type: 0, gasPrice: 1 }],
+  ['2930', { type: 1, gasPrice: 1, accessList: [] }],
+  ['1559', { type: 2, maxFeePerGas: 1, maxPriorityFeePerGas: 0, accessList: [] }],
+])('%s tx keeps a single zero byte data and encodes integer 0 as empty', (name, options) => {
+  const { gasPrice, ...common } = txMeta;
+  const signTx = data => {
+    const transaction = new Transaction({ ...common, ...options, data });
+    transaction.sign(KEY, networkId);
+    return transaction;
+  };
+
+  const zeroByte = signTx('0x00');
+  const empty = signTx('0x');
+  expect(zeroByte.hash).not.toEqual(empty.hash);
+
+  const decoded = Transaction.decodeRaw(zeroByte.serialize());
+  expect(decoded.data).toEqual('0x00');
+  expect(decoded.from).toEqual(zeroByte.from);
+  expect(decoded.serialize()).toEqual(zeroByte.serialize());
+  expect(Transaction.decodeRaw(empty.serialize()).data).toEqual('0x');
+
+  const prefixLength = zeroByte.typePrefix().length;
+  const [fields, v] = rlp.decode(format.hexBuffer(zeroByte.serialize()).slice(prefixLength));
+  const dataIndex = options.type === 2 ? 9 : 8;
+  expect(fields[0]).toHaveLength(0); // nonce
+  expect(fields[dataIndex - 4]).toHaveLength(0); // value
+  expect(fields[dataIndex - 3]).toHaveLength(0); // storageLimit
+  expect(fields[dataIndex - 2]).toHaveLength(0); // epochHeight
+  expect(fields[dataIndex]).toEqual(Buffer.from([0]));
+  expect(v).toHaveLength(zeroByte.v === 0 ? 0 : 1);
 });
 
 test('decodeRawTransaction', () => {

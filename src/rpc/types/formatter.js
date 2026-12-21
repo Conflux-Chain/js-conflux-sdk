@@ -51,19 +51,26 @@ cfxFormat.transactionToAddress = format(format.hexAddress.$or(null).$default(nul
   .$after(format.hexBuffer)
   .$validate(hBuf => hBuf.length === 0 || validAddressPrefix(hBuf), 'transactionToAddress');
 
+// RLP encodes integers without leading zero bytes, so the integer 0 is an empty buffer.
+// Only integer fields are converted, a single zero byte in `data` must be kept as it is.
+function toRlpUInt(value) {
+  const buffer = format.hexBuffer(value);
+  return buffer.length === 1 && buffer[0] === 0 ? Buffer.alloc(0) : buffer;
+}
+
 cfxFormat.signTx = format({
-  nonce: format.bigUInt.$after(format.hexBuffer),
-  gasPrice: format.bigUInt.$after(format.hexBuffer),
-  gas: format.bigUInt.$after(format.hexBuffer),
+  nonce: format.bigUInt.$after(toRlpUInt),
+  gasPrice: format.bigUInt.$after(toRlpUInt),
+  gas: format.bigUInt.$after(toRlpUInt),
   to: cfxFormat.transactionToAddress,
-  value: format.bigUInt.$default(0).$after(format.hexBuffer),
-  storageLimit: format.bigUInt.$after(format.hexBuffer),
-  epochHeight: format.bigUInt.$after(format.hexBuffer),
-  chainId: format.uInt.$default(0).$after(format.hexBuffer),
+  value: format.bigUInt.$default(0).$after(toRlpUInt),
+  storageLimit: format.bigUInt.$after(toRlpUInt),
+  epochHeight: format.bigUInt.$after(toRlpUInt),
+  chainId: format.uInt.$default(0).$after(toRlpUInt),
   data: format.hex.$default('0x').$after(format.hexBuffer),
-  r: (format.bigUInt.$after(format.hexBuffer)).$or(undefined),
-  s: (format.bigUInt.$after(format.hexBuffer)).$or(undefined),
-  v: (format.uInt.$after(format.hexBuffer)).$or(undefined),
+  r: format.bigUInt.$after(toRlpUInt).$or(undefined),
+  s: format.bigUInt.$after(toRlpUInt).$or(undefined),
+  v: format.uInt.$after(toRlpUInt).$or(undefined),
 }, {
   strict: true,
   pick: true,
@@ -71,20 +78,20 @@ cfxFormat.signTx = format({
 });
 
 cfxFormat.sign1559Tx = format({
-  nonce: format.bigUInt.$after(format.hexBuffer),
-  maxPriorityFeePerGas: format.bigUInt.$after(format.hexBuffer),
-  maxFeePerGas: format.bigUInt.$after(format.hexBuffer),
-  gas: format.bigUInt.$after(format.hexBuffer),
+  nonce: format.bigUInt.$after(toRlpUInt),
+  maxPriorityFeePerGas: format.bigUInt.$after(toRlpUInt),
+  maxFeePerGas: format.bigUInt.$after(toRlpUInt),
+  gas: format.bigUInt.$after(toRlpUInt),
   to: cfxFormat.transactionToAddress,
-  value: format.bigUInt.$default(0).$after(format.hexBuffer),
-  storageLimit: format.bigUInt.$after(format.hexBuffer),
-  epochHeight: format.bigUInt.$after(format.hexBuffer),
-  chainId: format.uInt.$default(0).$after(format.hexBuffer),
+  value: format.bigUInt.$default(0).$after(toRlpUInt),
+  storageLimit: format.bigUInt.$after(toRlpUInt),
+  epochHeight: format.bigUInt.$after(toRlpUInt),
+  chainId: format.uInt.$default(0).$after(toRlpUInt),
   data: format.hex.$default('0x').$after(format.hexBuffer),
   // accessList: format.any.$default([]),
-  r: (format.bigUInt.$after(format.hexBuffer)).$or(undefined),
-  s: (format.bigUInt.$after(format.hexBuffer)).$or(undefined),
-  v: (format.uInt.$after(format.hexBuffer)).$or(undefined),
+  r: format.bigUInt.$after(toRlpUInt).$or(undefined),
+  s: format.bigUInt.$after(toRlpUInt).$or(undefined),
+  v: format.uInt.$after(toRlpUInt).$or(undefined),
 }, {
   strict: true,
   pick: true,
