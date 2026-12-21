@@ -8,10 +8,13 @@ const {
   validateFeeFields,
   populateEip1559Fees,
 } = require('./txFee');
+const { assertNetworkId } = require('../util/address');
 const { assertTxNetworkId, hasTxNetworkPrefix, getCheckedStatus } = require('./txNetwork');
 
 const SEND_TX_METHOD = 'cfx_sendTransaction';
 const SEND_RAW_TX_METHOD = 'cfx_sendRawTransaction';
+const CALL_METHOD = 'cfx_call';
+const ESTIMATE_METHOD = 'cfx_estimateGasAndCollateral';
 const BASE_FEE_FETCH_CONCURRENCY = 8;
 
 class BatchRequester {
@@ -24,8 +27,10 @@ class BatchRequester {
     this.conflux = conflux;
     this.requests = [];
     this.decoders = [];
+    this.txAddressChecks = [];
     this.accountNextNonces = {};
     this.accountUsedNonces = {};
+    this._resolvedNetworkId = undefined;
   }
 
   /**
@@ -46,9 +51,10 @@ class BatchRequester {
    * Use RPC method's request method to build request:
    * batchRequester.add(conflux.cfx.getBalance.request('cfxtest:aasm4c231py7j34fghntcfkdt2nm9xv1tu6jd3r1s7'));
    */
-  add({ request, decoder = any => any }) {
+  add({ request, decoder = any => any, txAddresses }) {
     this.requests.push(request);
     this.decoders.push(decoder);
+    this.txAddressChecks.push(txAddresses);
   }
 
   addTransaction(txOption) {
@@ -66,8 +72,10 @@ class BatchRequester {
   clear() {
     this.requests = [];
     this.decoders = [];
+    this.txAddressChecks = [];
     this.accountNextNonces = {};
     this.accountUsedNonces = {};
+    this._resolvedNetworkId = undefined;
   }
 
   /**
@@ -95,7 +103,7 @@ class BatchRequester {
           req.method = SEND_RAW_TX_METHOD;
           req.params = [signedTx.serialize()];
         } else {
-          req.params[0] = this.conflux._formatCallTx(req.params[0]);
+          req.params[0] = this.conflux._formatCallTx(req.params[0], this._resolvedNetworkId);
         }
       }
 
@@ -182,15 +190,35 @@ class BatchRequester {
     };
 
     // if networkId is not configured, use the network of the RPC
-    const { networkId } = this.conflux;
+    let { networkId } = this.conflux;
     let defaultChainId = networkId;
-    if (!isDefined(networkId)) {
-      const txs = this.requests.filter(req => req.method === SEND_TX_METHOD && req.params[0]).map(req => req.params[0]);
-      if (txs.some(tx => !tx.chainId || hasTxNetworkPrefix(tx))) {
-        const status = await getCheckedStatus(this.conflux, txs);
-        defaultChainId = status.chainId;
+    const sendTxs = [];
+    const txObjectsToCheck = [];
+    // eslint-disable-next-line no-plusplus
+    for (let i = 0; i < this.requests.length; i++) {
+      const req = this.requests[i];
+      if (req.method === SEND_TX_METHOD && req.params && req.params[0]) {
+        sendTxs.push(req.params[0]);
+      }
+      if (this.txAddressChecks[i]) {
+        txObjectsToCheck.push(this.txAddressChecks[i]);
+      } else if (
+        (req.method === SEND_TX_METHOD || req.method === CALL_METHOD || req.method === ESTIMATE_METHOD)
+        && req.params && req.params[0]
+      ) {
+        txObjectsToCheck.push(req.params[0]);
       }
     }
+    if (!isDefined(networkId)) {
+      if (sendTxs.some(tx => !tx.chainId) || txObjectsToCheck.some(hasTxNetworkPrefix)) {
+        const status = await getCheckedStatus(this.conflux, txObjectsToCheck);
+        networkId = status.networkId;
+        defaultChainId = status.chainId;
+      }
+    } else {
+      txObjectsToCheck.forEach(tx => assertTxNetworkId(tx, networkId));
+    }
+    this._resolvedNetworkId = networkId;
 
     const txEntries = [];
     let needsEpochHeight = false;
@@ -209,6 +237,7 @@ class BatchRequester {
         if (!draft.chainId) {
           draft.chainId = defaultChainId;
         }
+        assertNetworkId(draft.from, draft.chainId, '`from` address\'s networkId does not match transaction chainId');
 
         if (!isDefined(draft.epochHeight)) {
           needsEpochHeight = true;
@@ -351,7 +380,9 @@ class BatchRequester {
           const {
             gasLimit,
             storageCollateralized,
-          } = await this.conflux.cfx.estimateGasAndCollateral(estimateTx);
+          } = isDefined(this._resolvedNetworkId) && !isDefined(this.conflux.networkId)
+            ? await this.conflux.cfx.estimateGasAndCollateral(estimateTx, undefined, this._resolvedNetworkId)
+            : await this.conflux.cfx.estimateGasAndCollateral(estimateTx);
           if (missingGas) {
             req.params[0].gas = gasLimit;
           }

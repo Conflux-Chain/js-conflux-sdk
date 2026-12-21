@@ -347,7 +347,13 @@ format.hexAddress = format.hex40.$before(address => {
  */
 format.netHexAddress = networkId => format.hexAddress.$before(address => {
   const decoded = addressUtil.decodeNetworkAddress(address, networkId);
-  return decoded ? Buffer.from(decoded.hexAddress) : address;
+  if (decoded) {
+    if (networkId === undefined || networkId === null) {
+      throw new Error('networkId is required to convert base32 address to hex address');
+    }
+    return Buffer.from(decoded.hexAddress);
+  }
+  return address;
 });
 
 /**

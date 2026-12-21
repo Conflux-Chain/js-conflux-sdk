@@ -161,19 +161,19 @@ class Conflux {
   /**
    * @private
    */
-  _formatAddress(address) {
-    if (!this.networkId) {
+  _formatAddress(address, networkId = this.networkId) {
+    if (!networkId) {
       console.warn('Conflux address: networkId is not set properly, please set it');
     }
-    return this.useHexAddressInParameter ? format.netHexAddress(this.networkId)(address) : format.address(address, this.networkId, this.useVerboseAddress);
+    return this.useHexAddressInParameter ? format.netHexAddress(networkId)(address) : format.address(address, networkId, this.useVerboseAddress);
   }
 
   /**
    * @private
    */
-  _formatCallTx(options) {
-    assertAccessListNetworkId(options && options.accessList, this.networkId);
-    return cfxFormat.callTxAdvance(this.networkId, this.useHexAddressInParameter, this.useVerboseAddress)(options);
+  _formatCallTx(options, networkId = this.networkId) {
+    assertAccessListNetworkId(options && options.accessList, networkId);
+    return cfxFormat.callTxAdvance(networkId, this.useHexAddressInParameter, this.useVerboseAddress)(options);
   }
 
   /**

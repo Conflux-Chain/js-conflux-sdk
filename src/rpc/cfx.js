@@ -426,7 +426,8 @@ class CFX extends RPCMethodFactory {
     }
 
     wrapper.request = function (options, epochNumber) {
-      return {
+      const txAddresses = options && { from: options.from, to: options.to, accessList: options.accessList };
+      const result = {
         request: {
           method: 'cfx_call',
           params: [
@@ -435,6 +436,10 @@ class CFX extends RPCMethodFactory {
           ],
         },
       };
+      if (txAddresses) {
+        Object.defineProperty(result, 'txAddresses', { value: txAddresses });
+      }
+      return result;
     };
 
     return wrapper;
@@ -443,12 +448,13 @@ class CFX extends RPCMethodFactory {
   _addRequestBuilderToEstimate() {
     const self = this;
 
-    async function wrapper(options, epochNumber) {
-      return self._estimateGasAndCollateral(options, epochNumber);
+    async function wrapper(options, epochNumber, resolvedNetworkId) {
+      return self._estimateGasAndCollateral(options, epochNumber, resolvedNetworkId);
     }
 
     wrapper.request = function (options, epochNumber) {
-      return {
+      const txAddresses = options && { from: options.from, to: options.to, accessList: options.accessList };
+      const result = {
         request: {
           method: 'cfx_estimateGasAndCollateral',
           params: [
@@ -458,6 +464,10 @@ class CFX extends RPCMethodFactory {
         },
         decoder: cfxFormat.estimate,
       };
+      if (txAddresses) {
+        Object.defineProperty(result, 'txAddresses', { value: txAddresses });
+      }
+      return result;
     };
 
     return wrapper;
@@ -488,10 +498,16 @@ class CFX extends RPCMethodFactory {
 
     // Values read from the RPC belong to its network, which can be different from the chainId passed in.
     // So if networkId is not configured, get it from the RPC and check the addresses before the first read.
+    let resolvedNetworkId = networkId;
     let statusPromise;
     const getStatus = () => {
       if (!statusPromise) {
-        statusPromise = getCheckedStatus(this.conflux, [addresses]);
+        statusPromise = getCheckedStatus(this.conflux, [addresses]).then(status => {
+          if (!isDefined(resolvedNetworkId)) {
+            resolvedNetworkId = status.networkId;
+          }
+          return status;
+        });
       }
       return statusPromise;
     };
@@ -509,11 +525,8 @@ class CFX extends RPCMethodFactory {
       options.chainId = isDefined(networkId) ? networkId : (await getStatus()).chainId;
     }
 
-    // it is set to options after the addresses are checked, otherwise the prefix is lost if options is used again
-    const formattedFrom = this._formatAddress(from);
-
     if (options.nonce === undefined) {
-      options.nonce = await readRPC(() => this.conflux.advanced.getNextUsableNonce(formattedFrom));
+      options.nonce = await readRPC(() => this.conflux.advanced.getNextUsableNonce(this._formatAddress(from, resolvedNetworkId)));
     }
 
     if (options.epochHeight === undefined) {
@@ -557,7 +570,12 @@ class CFX extends RPCMethodFactory {
         gas = CONST.TRANSACTION_GAS;
         storageLimit = CONST.TRANSACTION_STORAGE_LIMIT;
       } else {
-        const { gasUsed, storageCollateralized } = await readRPC(() => this.estimateGasAndCollateral({ ...options, from: formattedFrom }));
+        const { gasUsed, storageCollateralized } = await readRPC(() => {
+          const estimateTx = { ...options, from: this._formatAddress(from, resolvedNetworkId) };
+          return isDefined(resolvedNetworkId) && !isDefined(networkId)
+            ? this.estimateGasAndCollateral(estimateTx, undefined, resolvedNetworkId)
+            : this.estimateGasAndCollateral(estimateTx);
+        });
         gas = gasUsed;
         storageLimit = storageCollateralized;
       }
@@ -606,9 +624,11 @@ class CFX extends RPCMethodFactory {
         await getStatus();
       } else { // nothing is read from the RPC, so its network is unknown
         assertTxNetworkId(addresses, options.chainId);
+        resolvedNetworkId = options.chainId;
       }
     }
-    options.from = formattedFrom;
+    addressUtil.assertNetworkId(from, options.chainId, '`from` address\'s networkId does not match transaction chainId');
+    options.from = this._formatAddress(from, resolvedNetworkId);
 
     return options;
   }
@@ -655,14 +675,16 @@ class CFX extends RPCMethodFactory {
       return this.sendRawTransaction(rawTx);
     }
 
-    if (options && !isDefined(this.conflux.networkId) && hasTxNetworkPrefix(options)) {
-      await getCheckedStatus(this.conflux, [options]);
+    let { networkId } = this.conflux;
+    if (options && !isDefined(networkId) && hasTxNetworkPrefix(options)) {
+      const status = await getCheckedStatus(this.conflux, [options]);
+      networkId = status.networkId;
     }
 
     return this.conflux.request({
       method: 'cfx_sendTransaction',
       params: [
-        this.conflux._formatCallTx(options),
+        this.conflux._formatCallTx(options, networkId),
         ...extra,
       ],
     });
@@ -697,17 +719,19 @@ class CFX extends RPCMethodFactory {
    */
   async _call(options, epochNumber) {
     try {
+      let { networkId } = this.conflux;
       if (options) {
-        addressUtil.assertNetworkId(options.to, this.conflux.networkId, '`to` address\'s networkId does not match current RPC\'s networkId');
-        if (!isDefined(this.conflux.networkId) && hasTxNetworkPrefix(options)) {
-          await getCheckedStatus(this.conflux, [options]);
+        addressUtil.assertNetworkId(options.to, networkId, '`to` address\'s networkId does not match current RPC\'s networkId');
+        if (!isDefined(networkId) && hasTxNetworkPrefix(options)) {
+          const status = await getCheckedStatus(this.conflux, [options]);
+          networkId = status.networkId;
         }
       }
 
       return await this.conflux.request({
         method: 'cfx_call',
         params: [
-          this.conflux._formatCallTx(options),
+          this.conflux._formatCallTx(options, networkId),
           format.epochNumber.$or(undefined)(epochNumber),
         ],
       });
@@ -726,16 +750,24 @@ class CFX extends RPCMethodFactory {
    * - `BigInt` gasLimit: The gas limit.
    * - `BigInt` storageCollateralized: The storage collateralized in Byte.
    */
-  async _estimateGasAndCollateral(options, epochNumber) {
+  async _estimateGasAndCollateral(options, epochNumber, resolvedNetworkId) {
     try {
-      if (options && !isDefined(this.conflux.networkId) && hasTxNetworkPrefix(options)) {
-        await getCheckedStatus(this.conflux, [options]);
+      let networkId = isDefined(resolvedNetworkId) ? resolvedNetworkId : this.conflux.networkId;
+      if (options && hasTxNetworkPrefix(options)) {
+        if (isDefined(networkId)) {
+          if (!isDefined(this.conflux.networkId)) {
+            assertTxNetworkId(options, networkId);
+          }
+        } else {
+          const status = await getCheckedStatus(this.conflux, [options]);
+          networkId = status.networkId;
+        }
       }
 
       const result = await this.conflux.request({
         method: 'cfx_estimateGasAndCollateral',
         params: [
-          this.conflux._formatCallTx(options),
+          this.conflux._formatCallTx(options, networkId),
           format.epochNumber.$or(undefined)(epochNumber),
         ],
       });
