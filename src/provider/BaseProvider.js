@@ -179,6 +179,7 @@ class BaseProvider extends EventEmitter {
     const usedIds = new Set();
     return array.map(data => {
       const item = { jsonrpc: '2.0', id: this.requestId(), ...data };
+      delete item._expectedNetworkId;
       if (item.id === undefined || item.id === null || usedIds.has(item.id)) {
         item.id = this.requestId();
       }

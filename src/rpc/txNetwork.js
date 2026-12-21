@@ -94,6 +94,26 @@ function copyAddressValue(value) {
   return value;
 }
 
+const TX_FIELDS = [
+  'type',
+  'from',
+  'nonce',
+  'gasPrice',
+  'maxPriorityFeePerGas',
+  'maxFeePerGas',
+  'gas',
+  'to',
+  'value',
+  'storageLimit',
+  'epochHeight',
+  'chainId',
+  'data',
+  'accessList',
+  'v',
+  'r',
+  's',
+];
+
 /**
  * Take an independent snapshot of a transaction's options, so later mutations by the caller
  * can neither change the request that is sent nor hide prefixed addresses from validation.
@@ -105,16 +125,31 @@ function snapshotTxOptions(tx) {
   if (!tx) {
     return undefined;
   }
+  if (typeof tx !== 'object') {
+    return tx;
+  }
   // null prototype, so an own `__proto__` key of the input can not pollute the snapshot
   const snapshot = Object.create(null);
-  Object.keys(tx).forEach(key => {
+  // read both own keys and supported transaction fields exposed via prototype getters
+  const keys = new Set(Object.keys(tx));
+  TX_FIELDS.forEach(field => {
+    if (field in tx) {
+      keys.add(field);
+    }
+  });
+  keys.forEach(key => {
     let value = tx[key];
     if (key === 'accessList') {
       const entries = value instanceof AccessList ? value.entries : value;
       if (Array.isArray(entries)) {
         value = entries.map(entry => {
           if (entry instanceof AccessListEntry) {
-            return new AccessListEntry(entry.address, entry.storageKeys.map(copyAddressValue), entry.networkId);
+            const storageKeys = entry.storageKeys.map(copyAddressValue);
+            // keep the prefixed address in serializable form so it survives JSON round-trips
+            if (entry.networkId !== undefined && entry.networkId > 0 && !hasNetworkPrefix(String(entry.address))) {
+              return { address: format.address(entry.address, entry.networkId), storageKeys };
+            }
+            return new AccessListEntry(entry.address, storageKeys, entry.networkId);
           }
           if (Array.isArray(entry)) {
             let storageKeys = entry[1];
@@ -166,9 +201,12 @@ function assertTxChainId(tx, chainId) {
  * @param {object[]} txs
  * @return {Promise<object>} status
  */
-async function getCheckedStatus(conflux, txs, { requireChainId = false } = {}) {
+async function getCheckedStatus(conflux, txs, { requireChainId = false, requireNetworkId = false } = {}) {
   const status = await conflux.cfx.getStatus();
   const hasNetworkId = status && status.networkId !== undefined && status.networkId !== null;
+  if (requireNetworkId) {
+    assert(hasNetworkId, 'can not check the addresses, because the RPC does not return its networkId');
+  }
   txs.forEach(tx => {
     if (hasTxNetworkPrefix(tx)) {
       assert(hasNetworkId, 'can not check the addresses, because the RPC does not return its networkId');

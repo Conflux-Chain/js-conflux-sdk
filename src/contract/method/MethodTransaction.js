@@ -54,13 +54,16 @@ class MethodTransaction extends Transaction {
    * @return {Promise<*>} Decoded contact call return.
    */
   async call(options, epochNumber) {
+    const networkId = this.method.conflux.networkId;
     const hex = await this.method.conflux.cfx.call({ ...this, ...options }, epochNumber);
-    return this.method.decodeOutputs(hex);
+    return this.method.decodeOutputs(hex, { networkId });
   }
 
   request(options, epochNumber) {
     const methodMeta = this.method.conflux.cfx.call.request({ ...this, ...options }, epochNumber);
-    methodMeta.decoder = this.method.decodeOutputs.bind(this.method);
+    const decoder = hex => this.method.decodeOutputs(hex);
+    decoder._decodeWithNetworkId = (hex, networkId) => this.method.decodeOutputs(hex, { networkId });
+    methodMeta.decoder = decoder;
     return methodMeta;
   }
 

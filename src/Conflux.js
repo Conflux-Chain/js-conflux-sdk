@@ -2,7 +2,7 @@ const CONST = require('./CONST');
 const { assert } = require('./util');
 const format = require('./util/format');
 const cfxFormat = require('./rpc/types/formatter');
-const { assertAccessListNetworkId } = require('./rpc/txNetwork');
+const { assertAccessListNetworkId, assertTxNetworkId } = require('./rpc/txNetwork');
 const providerFactory = require('./provider');
 const { assertRequestIsReady } = require('./provider/BaseProvider');
 const Wallet = require('./wallet');
@@ -138,6 +138,26 @@ class Conflux {
    */
   async request(req) {
     assertRequestIsReady(req);
+    if (req && typeof req === 'object') {
+      if (req.txAddresses) {
+        assertTxNetworkId(req.txAddresses, this.networkId);
+      }
+      if (
+        (req.method === 'cfx_call' || req.method === 'cfx_estimateGasAndCollateral')
+        && Array.isArray(req.params) && req.params[0]
+      ) {
+        assertTxNetworkId(req.params[0], this.networkId);
+      }
+      if (req._expectedNetworkId !== undefined && req._expectedNetworkId !== null) {
+        assert(
+          this.networkId !== undefined && this.networkId !== null
+            && Number(req._expectedNetworkId) === Number(this.networkId),
+          'request networkId does not match current RPC\'s networkId',
+        );
+        const { _expectedNetworkId, ...cleanReq } = req;
+        req = cleanReq;
+      }
+    }
     if (this.provider.request) {
       return this.provider.request(req);
     }

@@ -45,7 +45,12 @@ class AddressCoder extends BaseCoder {
   decode(stream) {
     const hexAddress = stream.read(40);
     const isConfluxAddress = hexAddress.startsWith('1') || hexAddress.startsWith('0') || hexAddress.startsWith('8');
-    const networkId = this._getNetworkId ? this._getNetworkId() : this.networkId;
+    let networkId;
+    if (stream._hasNetworkId) {
+      networkId = stream._networkId;
+    } else {
+      networkId = this._getNetworkId ? this._getNetworkId() : this.networkId;
+    }
     const hasNetworkId = networkId !== undefined && networkId !== null;
     return (isConfluxAddress && hasNetworkId) ? format.address(`0x${hexAddress}`, networkId) : format.hexAddress(`0x${hexAddress}`);
   }

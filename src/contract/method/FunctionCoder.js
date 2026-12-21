@@ -108,8 +108,12 @@ class FunctionCoder {
    * > console.log(result[0])
    -1n
    */
-  decodeOutputs(hex) {
+  decodeOutputs(hex, options) {
     const stream = new HexStream(hex);
+    if (options && 'networkId' in options) {
+      stream._hasNetworkId = true;
+      stream._networkId = options.networkId;
+    }
     const tuple = this.outputCoder.decode(stream);
 
     assert(stream.eof(), {

@@ -1,6 +1,7 @@
 const RPCError = require('../provider/RPCError');
 const Transaction = require('../Transaction');
 const CONST = require('../CONST');
+const { assert } = require('../util');
 const format = require('../util/format');
 const addressUtil = require('../util/address');
 const {
@@ -73,6 +74,12 @@ class BatchRequester {
         ],
       });
     }
+    if (request && request.method === SEND_TX_METHOD && Array.isArray(request.params) && request.params[0]) {
+      request = {
+        ...request,
+        params: [snapshotTxOptions(request.params[0]), ...request.params.slice(1)],
+      };
+    }
     this.requests.push(request);
     this.decoders.push(decoder);
     this.txAddressChecks.push(txAddresses);
@@ -111,6 +118,7 @@ class BatchRequester {
     // prepare transaction nonce and sign it
     const _requests = [];
     await this._prepareTxCommonInfo();
+    const batchNetworkId = this._resolvedNetworkId;
     await this._prepareTxNonce();
     await this._prepareGasAndStorage();
     // eslint-disable-next-line no-plusplus
@@ -136,7 +144,12 @@ class BatchRequester {
         }
       }
 
-      _requests[i] = req;
+      if (req && isDefined(req._expectedNetworkId)) {
+        const { _expectedNetworkId, ...cleanReq } = req;
+        _requests[i] = cleanReq;
+      } else {
+        _requests[i] = req;
+      }
     }
 
     // decode response
@@ -145,7 +158,8 @@ class BatchRequester {
       if (data instanceof RPCError) { // If is error direct return
         return data;
       }
-      return this.decoders[i](data);
+      const decoder = this.decoders[i];
+      return decoder._decodeWithNetworkId ? decoder._decodeWithNetworkId(data, batchNetworkId) : decoder(data);
     });
   }
 
@@ -224,11 +238,21 @@ class BatchRequester {
     let defaultChainId = networkId;
     const sendTxs = [];
     const txObjectsToCheck = [];
+    const expectedNetworkIds = [];
     // eslint-disable-next-line no-plusplus
     for (let i = 0; i < this.requests.length; i++) {
-      const req = this.requests[i];
-      if (req.method === SEND_TX_METHOD && req.params && req.params[0]) {
+      let req = this.requests[i];
+      if (req.method === SEND_TX_METHOD && Array.isArray(req.params) && req.params[0]) {
+        // snapshot each send before the first await so caller mutations can not change what is validated or signed
+        req = {
+          ...req,
+          params: [snapshotTxOptions(req.params[0]), ...req.params.slice(1)],
+        };
+        this.requests[i] = req;
         sendTxs.push(req.params[0]);
+      }
+      if (req && isDefined(req._expectedNetworkId)) {
+        expectedNetworkIds.push(req._expectedNetworkId);
       }
       if (this.txAddressChecks[i]) {
         txObjectsToCheck.push(this.txAddressChecks[i]);
@@ -243,15 +267,22 @@ class BatchRequester {
     // the RPC needs the network to format hex addresses into base32, for sends and for deferred call/estimate requests
     const needsDefaultChainId = sendTxs.some(tx => !isDefined(tx.chainId));
     const needsNetworkForFormatting = txObjectsToCheck.some(tx => needsNetworkToFormat(this.conflux, tx));
+    const hasExpectedNetworkId = expectedNetworkIds.length > 0;
     if (!isDefined(networkId)) {
-      if (needsDefaultChainId || txObjectsToCheck.some(hasTxNetworkPrefix) || needsNetworkForFormatting) {
-        const status = await getCheckedStatus(this.conflux, txObjectsToCheck, { requireChainId: needsDefaultChainId });
+      if (needsDefaultChainId || txObjectsToCheck.some(hasTxNetworkPrefix) || needsNetworkForFormatting || hasExpectedNetworkId) {
+        const status = await getCheckedStatus(this.conflux, txObjectsToCheck, {
+          requireChainId: needsDefaultChainId,
+          requireNetworkId: hasExpectedNetworkId,
+        });
         networkId = status.networkId;
         defaultChainId = status.chainId;
       }
     } else {
       txObjectsToCheck.forEach(tx => assertTxNetworkId(tx, networkId));
     }
+    expectedNetworkIds.forEach(expected => {
+      assert(Number(expected) === Number(networkId), 'request networkId does not match current RPC\'s networkId');
+    });
     this._resolvedNetworkId = networkId;
 
     // requests built by `call.request` and `estimateGasAndCollateral.request` keep the original addresses

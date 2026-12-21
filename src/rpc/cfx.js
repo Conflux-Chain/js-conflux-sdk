@@ -442,7 +442,11 @@ class CFX extends RPCMethodFactory {
       && (hasTxNetworkPrefix(tx) || needsNetworkToFormat(this.conflux, tx));
     if (!needsNetwork) {
       const request = buildRequest(this.conflux.networkId);
-      // keep the original addresses, so the batch can still validate them against its execution network
+      // in hex mode the formatted params lose address prefixes, so keep a copy-safe network constraint
+      if (this.conflux.useHexAddressInParameter && hasTxNetworkPrefix(tx)) {
+        request._expectedNetworkId = this.conflux.networkId;
+      }
+      // keep the original addresses, so the batch and conflux.request can still validate them
       Object.defineProperty(request, 'txAddresses', { value: tx });
       result.request = request;
       return result;
