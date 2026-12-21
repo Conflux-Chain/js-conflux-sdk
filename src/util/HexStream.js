@@ -1,14 +1,32 @@
 const { assert } = require('./index');
 const { WORD_CHARS } = require('../CONST');
 
+// Items decoded without consuming any data (null, empty tuple, and tuples or arrays of them) are not bounded
+// by the size of the data, so all of them in one stream share this limit.
+const MAX_ZERO_WIDTH_ITEMS = 2 ** 16;
+
 class HexStream {
   constructor(hex) {
     this.string = hex;
     this.index = hex.startsWith('0x') ? 2 : 0;
+    this.zeroWidthItems = 0;
   }
 
   eof() {
     return this.index >= this.string.length;
+  }
+
+  /**
+   * Reserve zero-width items before they are allocated and decoded.
+   */
+  reserveZeroWidthItems(count, coder) {
+    this.zeroWidthItems += count;
+    assert(this.zeroWidthItems <= MAX_ZERO_WIDTH_ITEMS, {
+      message: 'zero-width array items exceed max decode limit',
+      expect: `<=${MAX_ZERO_WIDTH_ITEMS}`,
+      got: this.zeroWidthItems,
+      coder,
+    });
   }
 
   read(length, alignLeft = false) {

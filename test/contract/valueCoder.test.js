@@ -301,6 +301,95 @@ describe('array', () => {
       '6364000000000000000000000000000000000000000000000000000000000000',
     );
   });
+
+  test('zero-width dynamic[]', () => {
+    const tupleCoder = valueCoder({ type: 'tuple[]', components: [] });
+    const tupleHex = testEncode(tupleCoder, [[]], '0x' +
+      '0000000000000000000000000000000000000000000000000000000000000001',
+    );
+    const decodedTuples = tupleCoder.decode(new HexStream(tupleHex));
+    expect(decodedTuples.length).toEqual(1);
+    expect([...decodedTuples[0]]).toEqual([]);
+
+    const nullCoder = valueCoder({ type: '[]' });
+    testEncodeAndDecode(nullCoder, [null], '0x' +
+      '0000000000000000000000000000000000000000000000000000000000000001',
+    );
+  });
+
+  describe('dynamic[] decode limits', () => {
+    const word = number => number.toString(16).padStart(64, '0');
+    const decode = (component, words) => valueCoder(component).decode(new HexStream(`0x${words.map(word).join('')}`));
+    const message = 'zero-width array items exceed max decode limit';
+    const components = [];
+
+    test('zero-width items of nested static arrays', () => {
+      expect(() => decode({ type: 'tuple[1000][]', components }, [100000])).toThrow(message);
+      expect(decode({ type: 'tuple[1000][]', components }, [65])).toHaveLength(65);
+      expect(() => decode({ type: 'tuple[1000][]', components }, [66])).toThrow(message);
+      expect(() => decode({ type: '[1000][]' }, [100000])).toThrow(message);
+    });
+
+    test('zero-width items of static arrays without an enclosing dynamic array', () => {
+      expect(() => decode({ type: 'tuple[1024][1024]', components }, [])).toThrow(message);
+      expect(() => decode({ type: 'tuple', components: [{ type: 'tuple[1024][1024]', components }] }, [])).toThrow(message);
+      expect(decode({ type: 'tuple[100][100]', components }, [])).toHaveLength(100);
+    });
+
+    test('zero-width tuples and arrays which wrap other items are also counted', () => {
+      const nest = wrap => new Array(100).fill().reduce(wrap, { type: 'tuple', components });
+      const tuples = nest(component => ({ type: 'tuple', components: [component] }));
+      const arrays = nest(component => ({ ...component, type: `${component.type}[1]` }));
+
+      for (const component of [tuples, arrays]) {
+        const array = { ...component, type: `${component.type}[]` };
+        expect(() => decode(array, [2 ** 16])).toThrow(message);
+        expect(() => decode(array, [1000])).toThrow(message);
+        expect(decode(array, [600])).toHaveLength(600);
+      }
+    });
+
+    test('zero-width items are reserved before nested arrays are decoded', () => {
+      const coder = valueCoder({ type: 'tuple[65536][65536][65536]', components });
+      const decodeInner = jest.spyOn(coder.coder.coder, 'decode');
+      expect(() => coder.decode(new HexStream('0x'))).toThrow(message);
+      expect(decodeInner).not.toHaveBeenCalled();
+    });
+
+    test('headWords is known when the coder is created', () => {
+      const headWords = (type, items) => valueCoder({ type, components: items }).headWords;
+      expect(headWords('uint256[2][3]')).toEqual(6);
+      expect(headWords('uint256[2][]')).toEqual(1);
+      expect(headWords('string[2]')).toEqual(1);
+      expect(headWords('tuple[2]', [{ type: 'uint8' }, { type: 'bytes4[3]' }])).toEqual(8);
+      expect(headWords('tuple', [{ type: 'uint8' }, { type: 'bytes' }])).toEqual(1);
+      expect(headWords('tuple[2]', [])).toEqual(0);
+      expect(headWords('[2]')).toEqual(0);
+    });
+
+    test('zero-width items are limited across all arrays of one stream', () => {
+      const nested = length => [4, 128, 160, 192, 224, length, length, length, length];
+      expect(() => decode({ type: 'tuple[][]', components }, nested(2 ** 15))).toThrow(message);
+      expect(decode({ type: 'tuple[][]', components }, nested(10))).toHaveLength(4);
+    });
+
+    test('error message does not include the data', () => {
+      const words = [2 ** 32, ...new Array(10000).fill(1)];
+      let error;
+      try {
+        decode({ type: 'uint256[]' }, words);
+      } catch (e) {
+        error = e;
+      }
+      expect(error.message).toContain('array length exceeds available data');
+      expect(error.message.length).toBeLessThan(1000);
+    });
+
+    test('data-backed items do not use the zero-width limit', () => {
+      const length = 2 ** 16 + 1;
+      expect(decode({ type: 'uint8[]' }, [length, ...new Array(length).fill(1)])).toHaveLength(length);
+    });
+  });
 });
 
 describe('tuple', () => {

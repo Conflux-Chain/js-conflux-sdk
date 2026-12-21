@@ -7,6 +7,7 @@ class BaseCoder {
     this.type = type;
     this.name = name;
     this.dynamic = false;
+    this.headWords = 1; // words of one value in the head of the encoded data, a dynamic value has a pointer there
   }
 
   /**
