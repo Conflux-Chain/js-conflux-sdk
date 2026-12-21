@@ -49,6 +49,9 @@ class Message {
    */
   static recover(signature, messageHash) {
     const signatureBuffer = format.hexBuffer(signature);
+    if (signatureBuffer.length !== 65) {
+      throw new Error(`Invalid signature length ${signatureBuffer.length}: expected 65 bytes`);
+    }
     const r = signatureBuffer.slice(0, 32);
     const s = signatureBuffer.slice(32, 64);
     const v = signatureBuffer[64];

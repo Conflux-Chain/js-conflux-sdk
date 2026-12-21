@@ -107,6 +107,78 @@ test('ecdsaSign and ecdsaRecover', () => {
   expect(address).toEqual(ADDRESS);
 });
 
+test('ecdsaRecover validates r, s, v and pads short r/s', () => {
+  const SECP256K1_N = BigInt('0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141');
+  const privKey = format.hexBuffer(KEY);
+
+  // Find a signature whose r or s has a leading 0x00 byte so stripping it yields < 32 bytes
+  let shortSig = null;
+  let shortHash = null;
+  for (let i = 0; i < 1000; i += 1) {
+    const hash = sign.keccak256(Buffer.from(`short-sig-${i}`));
+    const sig = ecdsaSign(hash, privKey);
+    if (sig.r[0] === 0 || sig.s[0] === 0) {
+      shortSig = sig;
+      shortHash = hash;
+      break;
+    }
+  }
+  expect(shortSig).not.toBeNull();
+
+  const stripLeadingZeros = buf => {
+    let idx = 0;
+    while (idx < buf.length && buf[idx] === 0) {
+      idx += 1;
+    }
+    return buf.slice(idx);
+  };
+
+  const expectedPub = format.publicKey(ecdsaRecover(shortHash, shortSig));
+  const strippedR = stripLeadingZeros(shortSig.r);
+  const strippedS = stripLeadingZeros(shortSig.s);
+  expect(strippedR.length < 32 || strippedS.length < 32).toEqual(true);
+  expect(format.publicKey(ecdsaRecover(shortHash, { r: strippedR, s: strippedS, v: shortSig.v }))).toEqual(expectedPub);
+
+  // Use a standard signature for malformed input checks
+  const hash = sign.keccak256(Buffer.from('validation-test'));
+  const { r, s, v } = ecdsaSign(hash, privKey);
+
+  // Reject 31-byte r + 33-byte s (and vice versa) even though concatenated length is 64
+  const r31 = r.slice(1);
+  const s33 = Buffer.concat([Buffer.from([r[0]]), s]);
+  expect(r31.length + s33.length).toEqual(64);
+  expect(() => ecdsaRecover(hash, { r: r31, s: s33, v })).toThrow();
+
+  const r33 = Buffer.concat([r, Buffer.from([s[0]])]);
+  const s31 = s.slice(1);
+  expect(r33.length + s31.length).toEqual(64);
+  expect(() => ecdsaRecover(hash, { r: r33, s: s31, v })).toThrow();
+
+  // Reject non-Buffer r or s
+  expect(() => ecdsaRecover(hash, { r: r.toString('hex'), s, v })).toThrow();
+  expect(() => ecdsaRecover(hash, { r, s: null, v })).toThrow();
+
+  // Reject zero r or s
+  expect(() => ecdsaRecover(hash, { r: Buffer.alloc(0), s, v })).toThrow();
+  expect(() => ecdsaRecover(hash, { r, s: Buffer.alloc(0), v })).toThrow();
+  expect(() => ecdsaRecover(hash, { r: Buffer.alloc(32, 0), s, v })).toThrow();
+  expect(() => ecdsaRecover(hash, { r, s: Buffer.alloc(32, 0), v })).toThrow();
+
+  // Reject invalid v (must be strictly 0 or 1)
+  expect(() => ecdsaRecover(hash, { r, s, v: 2 })).toThrow();
+  expect(() => ecdsaRecover(hash, { r, s, v: 3 })).toThrow();
+  expect(() => ecdsaRecover(hash, { r, s, v: -1 })).toThrow();
+  expect(() => ecdsaRecover(hash, { r, s, v: 27 })).toThrow();
+  expect(() => ecdsaRecover(hash, { r, s, v: '0' })).toThrow();
+  expect(() => ecdsaRecover(hash, { r, s, v: undefined })).toThrow();
+
+  // Reject high-s signature (s' = n - s, v' = v ^ 1)
+  const sVal = BigInt(`0x${s.toString('hex')}`);
+  const highS = Buffer.from((SECP256K1_N - sVal).toString(16).padStart(64, '0'), 'hex');
+  const flippedV = v === 0 ? 1 : 0;
+  expect(() => ecdsaRecover(hash, { r, s: highS, v: flippedV })).toThrow();
+});
+
 test('encrypt uses an RFC 4122 version 4 uuid as keystore id', () => {
   for (let i = 0; i < 20; i += 1) {
     const { id } = encrypt(format.hexBuffer(KEY), PASSWORD);

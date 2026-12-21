@@ -72,3 +72,10 @@ test('PersonalMessage preserves raw bytes without lossy UTF-8 conversion (hex st
   expect(msg2.hash).toEqual(h2);
   expect(msg1.hash).not.toEqual(msg2.hash);
 });
+
+test('PersonalMessage.recoverPortalPersonalSign', () => {
+  const portalSig = '0x5f8499879ce281ff083f5716de68ab6d05b176edbb27b6c5882ab482dc00478e33679f15a30bc60510faab49c2bd0bf883ad0a45ad3160e424b35cddcc1ee85d1c';
+  const expectedPub = '0x41f3b66efde8121599072d1c215c88682f491c4f9e3b2345667a3f9f4adb8449b3de23832f435f4d923872ed043449ee7843a0bfc3594c46c982ab5297009f78';
+  expect(PersonalMessage.recoverPortalPersonalSign(portalSig, 'Hello World')).toEqual(expectedPub);
+  expect(() => PersonalMessage.recoverPortalPersonalSign(`${portalSig}00`, 'Hello World')).toThrow();
+});
