@@ -397,9 +397,15 @@ format.transactionHash = v => format.hex64(v); // alias
  * > format.privateKey('0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef')
  "0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
  * > format.privateKey('0x0123456789012345678901234567890123456789')
- Error("not match hex64")
+ Error("invalid private key format")
  */
-format.privateKey = v => format.hex64(v); // alias
+format.privateKey = v => {
+  try {
+    return format.hex64(v);
+  } catch (e) {
+    throw new Error('invalid private key format');
+  }
+};
 
 /**
  * @function publicKey

@@ -98,13 +98,14 @@ class PrivateKeyAccount extends Account {
   }
    */
   constructor(privateKey, networkId) {
-    const privateKeyBuffer = format.hexBuffer(privateKey);
+    const privateKeyHex = format.privateKey(privateKey);
+    const privateKeyBuffer = format.hexBuffer(privateKeyHex);
     const publicKeyBuffer = sign.privateKeyToPublicKey(privateKeyBuffer);
     const addressBuffer = sign.publicKeyToAddress(publicKeyBuffer);
 
     super(format.address(addressBuffer, networkId));
     this.publicKey = format.publicKey(publicKeyBuffer);
-    this.privateKey = format.privateKey(privateKeyBuffer);
+    this.privateKey = privateKeyHex;
     this.networkId = networkId;
   }
 

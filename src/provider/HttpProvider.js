@@ -1,5 +1,6 @@
 const superagent = require('superagent');
 const BaseProvider = require('./BaseProvider');
+const { sanitizeRpcPayload } = require('./sanitize');
 
 const NON_IDEMPOTENT_METHODS = new Set([
   'cfx_sendTransaction',
@@ -20,13 +21,20 @@ function hasNonIdempotentMethod(data) {
 class HttpProvider extends BaseProvider {
   async _doRequest(data) {
     const retryCount = hasNonIdempotentMethod(data) ? 0 : this.retry;
-    const { body } = await superagent
+    const request = superagent
       .post(this.url)
       .retry(retryCount)
       .set(this.headers)
       .send(data)
       .timeout(this.timeout);
-    return body;
+    try {
+      const { body } = await request;
+      return body;
+    } catch (e) {
+      // `e.response` refers to the superagent request, which exposes the payload through `_data` and `toJSON()`
+      request._data = Array.isArray(data) ? data.map(sanitizeRpcPayload) : sanitizeRpcPayload(data);
+      throw e;
+    }
   }
 
   async _request(data) {

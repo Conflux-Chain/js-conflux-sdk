@@ -142,3 +142,124 @@ test('BatchRequester preserves explicit BigInt nonce 0n', async () => {
 
   spy.mockRestore();
 });
+
+test('BatchRequester normalizes address formats when assigning nonces', async () => {
+  const batch = new BatchRequester(conflux);
+  const spy = jest.spyOn(conflux.advanced, 'getNextUsableNonce').mockResolvedValue(BigInt(10));
+  const hexFrom = format.hexAddress(account.address);
+
+  batch.addTransaction({
+    from: account.address,
+    to: targetAddress,
+    value: 1,
+  });
+  batch.addTransaction({
+    from: hexFrom,
+    to: targetAddress,
+    value: 2,
+  });
+  batch.addTransaction({
+    from: account.address.toUpperCase(),
+    to: targetAddress,
+    value: 3,
+  });
+
+  await batch._prepareTxNonce();
+
+  expect(batch.requests[0].params[0].nonce).toEqual(BigInt(10));
+  expect(batch.requests[1].params[0].nonce).toEqual(BigInt(11));
+  expect(batch.requests[2].params[0].nonce).toEqual(BigInt(12));
+  expect(spy).toHaveBeenCalledTimes(1);
+
+  spy.mockRestore();
+});
+
+test('BatchRequester preserves explicit gas and storageLimit including 0', async () => {
+  const batch = new BatchRequester(conflux);
+  const spy = jest.spyOn(conflux.cfx, 'estimateGasAndCollateral').mockResolvedValue({
+    gasLimit: BigInt(21000),
+    storageCollateralized: BigInt(64),
+  });
+
+  batch.addTransaction({
+    from: account.address,
+    to: targetAddress,
+    value: 1,
+    gas: 50000,
+    storageLimit: 0,
+  });
+  batch.addTransaction({
+    from: account.address,
+    to: targetAddress,
+    value: 2,
+    gas: 30000,
+  });
+  batch.addTransaction({
+    from: account.address,
+    to: targetAddress,
+    value: 3,
+    storageLimit: 0,
+  });
+
+  await batch._prepareGasAndStorage();
+
+  expect(batch.requests[0].params[0].gas).toEqual(50000);
+  expect(batch.requests[0].params[0].storageLimit).toEqual(0);
+  expect(batch.requests[1].params[0].gas).toEqual(30000);
+  expect(batch.requests[1].params[0].storageLimit).toEqual(BigInt(64));
+  expect(batch.requests[2].params[0].gas).toEqual(BigInt(21000));
+  expect(batch.requests[2].params[0].storageLimit).toEqual(0);
+  expect(spy).toHaveBeenCalledTimes(2);
+
+  spy.mockRestore();
+});
+
+test('BatchRequester omits null gas and storageLimit when estimating', async () => {
+  const batch = new BatchRequester(conflux);
+  const requestSpy = jest.spyOn(conflux, 'request').mockResolvedValue({
+    gasUsed: '0x5208',
+    gasLimit: '0x5208',
+    storageCollateralized: '0x40',
+  });
+
+  batch.addTransaction({
+    from: account.address,
+    to: targetAddress,
+    value: 1,
+    gas: null,
+    storageLimit: 0,
+  });
+  batch.addTransaction({
+    from: account.address,
+    to: targetAddress,
+    value: 2,
+    gas: 30000,
+    storageLimit: null,
+  });
+  batch.addTransaction({
+    from: account.address,
+    to: targetAddress,
+    value: 3,
+    gas: null,
+    storageLimit: null,
+  });
+
+  await batch._prepareGasAndStorage();
+
+  expect(requestSpy).toHaveBeenCalledTimes(3);
+  expect(requestSpy.mock.calls[0][0].params[0]).not.toHaveProperty('gas');
+  expect(requestSpy.mock.calls[0][0].params[0].storageLimit).toEqual('0x0');
+  expect(requestSpy.mock.calls[1][0].params[0].gas).toEqual('0x7530');
+  expect(requestSpy.mock.calls[1][0].params[0]).not.toHaveProperty('storageLimit');
+  expect(requestSpy.mock.calls[2][0].params[0]).not.toHaveProperty('gas');
+  expect(requestSpy.mock.calls[2][0].params[0]).not.toHaveProperty('storageLimit');
+
+  expect(batch.requests[0].params[0].gas).toEqual(BigInt(0x5208));
+  expect(batch.requests[0].params[0].storageLimit).toEqual(0);
+  expect(batch.requests[1].params[0].gas).toEqual(30000);
+  expect(batch.requests[1].params[0].storageLimit).toEqual(BigInt(0x40));
+  expect(batch.requests[2].params[0].gas).toEqual(BigInt(0x5208));
+  expect(batch.requests[2].params[0].storageLimit).toEqual(BigInt(0x40));
+
+  requestSpy.mockRestore();
+});

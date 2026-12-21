@@ -130,13 +130,15 @@ class EventCoder {
     });
 
     let offset = this.anonymous ? 0 : 1;
+    let notIndexedOffset = 0;
     const array = this.inputs.map((component, index) => {
       if (component.indexed) {
         const coder = this.inputCoders[index];
         const topic = topics[offset++]; // eslint-disable-line no-plusplus
         return coder.decodeTopic(topic);
       } else {
-        return notIndexedNamedTuple[component.name || index];
+        const dataIndex = notIndexedOffset++; // eslint-disable-line no-plusplus
+        return notIndexedNamedTuple[component.name || dataIndex];
       }
     });
 
