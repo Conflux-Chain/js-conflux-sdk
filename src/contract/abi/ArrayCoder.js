@@ -3,10 +3,14 @@ const { WORD_CHARS } = require('../../CONST');
 const { assert } = require('../../util');
 const format = require('../../util/format');
 const BaseCoder = require('./BaseCoder');
+const NullCoder = require('./NullCoder');
 const { uIntCoder } = require('./IntegerCoder');
 const { pack, unpack } = require('./TupleCoder');
 
 const MAX_DECODE_ARRAY_LENGTH = 2 ** 20;
+// Zero-width items (null and empty tuple) are not bounded by the size of the data,
+// so all of them in one decoded stream share this limit.
+const MAX_DECODE_ZERO_WIDTH_ITEMS = 2 ** 16;
 
 function staticHeadWords(coder) {
   if (coder.dynamic) {
@@ -21,7 +25,27 @@ function staticHeadWords(coder) {
     return coder.size * staticHeadWords(coder.coder);
   }
 
-  return coder.constructor.name === 'NullCoder' ? 0 : 1;
+  return coder instanceof NullCoder ? 0 : 1;
+}
+
+/**
+ * Count the zero-width items created by decoding one value.
+ * Items in dynamic arrays are not included, they are counted when that array is decoded.
+ */
+function zeroWidthItems(coder) {
+  if (coder instanceof NullCoder) {
+    return 1;
+  }
+
+  if (Array.isArray(coder.coders)) {
+    return coder.coders.length === 0 ? 1 : lodash.sum(coder.coders.map(zeroWidthItems));
+  }
+
+  if (coder.coder && coder.size !== undefined) {
+    return coder.size * zeroWidthItems(coder.coder);
+  }
+
+  return 0;
 }
 
 function assertDecodeLength(length, stream, coder) {
@@ -33,13 +57,21 @@ function assertDecodeLength(length, stream, coder) {
     expect: `<=${remainingWords}`,
     got: requiredWords,
     coder,
-    stream,
+    index: stream.index, // the whole stream can be very large, don't put it in the message
   });
 
   assert(length <= MAX_DECODE_ARRAY_LENGTH, {
     message: 'array length exceeds max decode limit',
     expect: `<=${MAX_DECODE_ARRAY_LENGTH}`,
     got: length,
+    coder,
+  });
+
+  stream.zeroWidthItems += length * zeroWidthItems(coder.coder);
+  assert(stream.zeroWidthItems <= MAX_DECODE_ZERO_WIDTH_ITEMS, {
+    message: 'zero-width array items exceed max decode limit',
+    expect: `<=${MAX_DECODE_ZERO_WIDTH_ITEMS}`,
+    got: stream.zeroWidthItems,
     coder,
   });
 }

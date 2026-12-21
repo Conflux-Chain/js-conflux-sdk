@@ -316,6 +316,42 @@ describe('array', () => {
       '0000000000000000000000000000000000000000000000000000000000000001',
     );
   });
+
+  describe('dynamic[] decode limits', () => {
+    const word = number => number.toString(16).padStart(64, '0');
+    const decode = (component, words) => valueCoder(component).decode(new HexStream(`0x${words.map(word).join('')}`));
+    const message = 'zero-width array items exceed max decode limit';
+    const components = [];
+
+    test('zero-width items of nested static arrays', () => {
+      expect(() => decode({ type: 'tuple[1000][]', components }, [100000])).toThrow(message);
+      expect(decode({ type: 'tuple[1000][]', components }, [2])).toHaveLength(2);
+      expect(() => decode({ type: '[1000][]' }, [100000])).toThrow(message);
+    });
+
+    test('zero-width items are limited across all arrays of one stream', () => {
+      const nested = length => [4, 128, 160, 192, 224, length, length, length, length];
+      expect(() => decode({ type: 'tuple[][]', components }, nested(2 ** 15))).toThrow(message);
+      expect(decode({ type: 'tuple[][]', components }, nested(10))).toHaveLength(4);
+    });
+
+    test('error message does not include the data', () => {
+      const words = [2 ** 32, ...new Array(10000).fill(1)];
+      let error;
+      try {
+        decode({ type: 'uint256[]' }, words);
+      } catch (e) {
+        error = e;
+      }
+      expect(error.message).toContain('array length exceeds available data');
+      expect(error.message.length).toBeLessThan(1000);
+    });
+
+    test('data-backed items do not use the zero-width limit', () => {
+      const length = 2 ** 16 + 1;
+      expect(decode({ type: 'uint8[]' }, [length, ...new Array(length).fill(1)])).toHaveLength(length);
+    });
+  });
 });
 
 describe('tuple', () => {

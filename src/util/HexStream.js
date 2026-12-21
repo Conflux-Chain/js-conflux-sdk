@@ -5,6 +5,7 @@ class HexStream {
   constructor(hex) {
     this.string = hex;
     this.index = hex.startsWith('0x') ? 2 : 0;
+    this.zeroWidthItems = 0; // number of items decoded without consuming any data, see ArrayCoder
   }
 
   eof() {
