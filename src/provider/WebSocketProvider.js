@@ -78,7 +78,9 @@ class WebSocketProvider extends BaseProvider {
       const client = new Websocket(url, protocols, origin, headers, requestOptions, clientConfig);
       client.onopen = () => resolve(client);
       client.onerror = e => {
-        this.emit('error', e);
+        if (this.listenerCount('error') > 0) {
+          this.emit('error', e);
+        }
         const safeUrl = sanitizeWsUrl(url);
         reject(new Error(safeUrl ? `connect to "${safeUrl}" failed` : 'connect failed'));
       };

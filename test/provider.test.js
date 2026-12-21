@@ -313,6 +313,19 @@ describe('WebSocketProvider malformed frames', () => {
     expect(err.message).not.toContain('api-key-123');
     expect(err.message).not.toContain('token=');
   });
+
+  test('rejects with sanitized connection error even when no error listener is registered', async () => {
+    const provider = new WebSocketProvider({
+      url: 'ws://user:secret@127.0.0.1:1/ws?token=api-key-123',
+      timeout: 5000,
+    });
+
+    const err = await provider.call('cfx_epochNumber').catch(e => e);
+    expect(err).toBeInstanceOf(Error);
+    expect(err.message).toEqual('connect to "ws://127.0.0.1:1" failed');
+    expect(err.message).not.toContain('secret');
+    expect(err.message).not.toContain('api-key-123');
+  });
 });
 
 describe('BaseProvider password redaction and batch id matching', () => {
