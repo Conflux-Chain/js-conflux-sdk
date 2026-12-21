@@ -1,6 +1,8 @@
 const http = require('http');
+const { inspect } = require('util');
 const providerFactory = require('../src/provider');
 const HttpProvider = require('../src/provider/HttpProvider');
+const RPCError = require('../src/provider/RPCError');
 
 const HTTP_URL = 'http://main.confluxrpc.org';
 const WS_URL = 'ws://main.confluxrpc.org/ws';
@@ -207,7 +209,7 @@ describe('BaseProvider password redaction and batch id matching', () => {
     }
   });
 
-  test('matches out-of-order HTTP batch responses by JSON-RPC id and rejects missing/duplicate ids', async () => {
+  test('matches out-of-order HTTP batch responses by JSON-RPC id and reports missing/duplicate ids per request', async () => {
     let mode = 'reversed';
     const server = http.createServer((req, res) => {
       let body = '';
@@ -250,12 +252,107 @@ describe('BaseProvider password redaction and batch id matching', () => {
       expect(ordered).toEqual(['res-0', 'res-1', 'res-2']);
 
       mode = 'duplicate';
-      await expect(provider.batch(reqs.slice(0, 2))).rejects.toThrow('Duplicate batch response id');
+      const duplicated = await provider.batch(reqs.slice(0, 2));
+      expect(duplicated[0]).toBeInstanceOf(RPCError);
+      expect(duplicated[0].message).toMatch('Duplicate batch response id');
+      expect(duplicated[1].message).toMatch('Missing batch response for id');
 
       mode = 'missing';
-      await expect(provider.batch(reqs.slice(0, 2))).rejects.toThrow('Missing batch response for id');
+      const missing = await provider.batch(reqs.slice(0, 2));
+      expect(missing[0]).toEqual('a');
+      expect(missing[1]).toBeInstanceOf(RPCError);
+      expect(missing[1].message).toMatch('Missing batch response for id');
+      expect(missing[1].method).toEqual('cfx_getBalance');
     } finally {
       await new Promise(resolve => server.close(resolve));
     }
+  });
+
+  describe('partial and failed batches', () => {
+    let server;
+    let provider;
+    let respond;
+
+    beforeAll(async () => {
+      server = http.createServer((req, res) => {
+        let body = '';
+        req.on('data', chunk => {
+          body += chunk;
+        });
+        req.on('end', () => {
+          const { status = 200, body: responseBody } = respond(JSON.parse(body));
+          res.writeHead(status, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify(responseBody));
+        });
+      });
+      await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+      provider = new HttpProvider({ url: `http://127.0.0.1:${server.address().port}`, retry: 0 });
+    });
+
+    afterAll(() => new Promise(resolve => server.close(resolve)));
+
+    const reqs = [
+      { method: 'cfx_sendRawTransaction', params: ['0x01'] },
+      { method: 'cfx_sendRawTransaction', params: ['0x02'] },
+      { method: 'cfx_sendRawTransaction', params: ['0x03'] },
+    ];
+    const invalidRequest = { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid Request' } };
+
+    test('keeps other results if one response has a null id', async () => {
+      respond = ([first, , third]) => ({
+        body: [{ id: third.id, result: 'hash3' }, invalidRequest, { id: first.id, result: 'hash1' }],
+      });
+      const results = await provider.batch(reqs);
+      expect(results[0]).toEqual('hash1');
+      expect(results[1]).toBeInstanceOf(RPCError);
+      expect(results[1].message).toEqual('Invalid Request');
+      expect(results[2]).toEqual('hash3');
+    });
+
+    test('does not guess which request a null id error belongs to', async () => {
+      respond = ([first]) => ({ body: [{ id: first.id, result: 'hash1' }, invalidRequest] });
+      const results = await provider.batch(reqs);
+      expect(results[0]).toEqual('hash1');
+      results.slice(1).forEach(error => {
+        expect(error.message).toMatch('Missing batch response for id');
+        expect(error.data).toEqual('Invalid Request');
+      });
+    });
+
+    test('throws the error of the node if the whole batch is rejected', async () => {
+      respond = () => ({ body: { jsonrpc: '2.0', id: null, error: { code: -32005, message: 'batch too large' } } });
+      const error = await provider.batch(reqs).catch(e => e);
+      expect(error).toBeInstanceOf(RPCError);
+      expect(error.message).toEqual('batch too large');
+      expect(error.code).toEqual(-32005);
+    });
+
+    test('accepts repeated ids from the caller', async () => {
+      respond = payload => ({ body: payload.map(({ id, params }) => ({ id, result: params[0] })) });
+      expect(await provider.batch(reqs.map(req => ({ ...req, id: 1 })))).toEqual(['0x01', '0x02', '0x03']);
+    });
+
+    test('redacts password in HTTP errors', async () => {
+      const SECRET = 'super-secret-node-password-98765';
+      const params = [{ from: 'a', to: 'b' }, SECRET];
+      const received = [];
+      respond = payload => {
+        received.push(payload);
+        return { status: 500, body: {} };
+      };
+
+      const callError = await provider.call('cfx_sendTransaction', ...params).catch(e => e);
+      const batchError = await provider.batch([{ method: 'cfx_sendTransaction', params }]).catch(e => e);
+
+      expect(received[0].params[1]).toEqual(SECRET);
+      expect(received[1][0].params[1]).toEqual(SECRET);
+      expect(params[1]).toEqual(SECRET);
+      [callError, batchError].forEach(error => {
+        expect(error.status).toEqual(500);
+        expect(JSON.stringify(error.response)).toContain('***');
+        expect(JSON.stringify(error.response)).not.toContain(SECRET);
+        expect(inspect(error, { depth: 10 })).not.toContain(SECRET);
+      });
+    });
   });
 });
