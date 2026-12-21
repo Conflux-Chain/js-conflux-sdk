@@ -1,6 +1,6 @@
 const {
   encode,
-  decode,
+  decode: decodeAddress,
   isValidCfxAddress,
   verifyCfxAddress,
   hasNetworkPrefix,
@@ -27,8 +27,13 @@ const { ADDRESS_TYPES } = require('../CONST');
  * decode base32 address to hex40 address
  * @function decodeCfxAddress
  * @param {string} address - base32 string
- * @return {object}
+ * @return {{hexAddress: Buffer, netId: number, type: string}}
  */
+function decode(address) {
+  const decoded = decodeAddress(address);
+  // the dependency returns an Uint8Array, whose `toString('hex')` and `equals` are different from Buffer
+  return { ...decoded, hexAddress: Buffer.from(decoded.hexAddress) };
+}
 
 /**
  * check if the address is valid
@@ -129,7 +134,7 @@ function ethAddressToCfxAddress(address) {
  */
 function cfxMappedEVMSpaceAddress(address) {
   const { hexAddress } = decode(address);
-  const mappedBuf = keccak256(Buffer.from(hexAddress)).slice(-20);
+  const mappedBuf = keccak256(hexAddress).slice(-20);
   return checksumAddress(`0x${mappedBuf.toString('hex')}`);
 }
 

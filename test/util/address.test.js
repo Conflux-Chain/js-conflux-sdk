@@ -42,3 +42,11 @@ test('rejects base32 addresses with characters outside the CIP-37 alphabet', () 
     }
   }
 });
+
+test('decodeCfxAddress returns hexAddress as Buffer', () => {
+  const { hexAddress, netId, type } = address.decodeCfxAddress(MAINNET_ADDRESS);
+  expect(Buffer.isBuffer(hexAddress)).toEqual(true);
+  expect(hexAddress.toString('hex')).toEqual('1386b4185a223ef49592233b69291bbe5a80c527');
+  expect(netId).toEqual(1029);
+  expect(type).toEqual('user');
+});
