@@ -116,7 +116,30 @@ describe('RPCError revert reason decoding', () => {
     expect(plainErr.data).toEqual('plain error');
   });
 
-  test('cfx.call rejects with decoded revert reason and preserves code and data', async () => {
+  test('ErrorCoder.decodeError preserves RPCError instance and metadata and handles plain objects', () => {
+    const rpcErr = new RPCError(
+      { code: -32015, message: 'Transaction reverted', data: revertHex },
+      { method: 'cfx_call', params: [{ to: '0x8000000000000000000000000000000000000001' }] },
+    );
+    const decodedRpcErr = errorCoder.decodeError(rpcErr);
+
+    expect(decodedRpcErr).toBe(rpcErr);
+    expect(decodedRpcErr).toBeInstanceOf(RPCError);
+    expect(decodedRpcErr.message).toEqual('nope!');
+    expect(decodedRpcErr.code).toEqual(-32015);
+    expect(decodedRpcErr.data).toEqual(revertHex);
+    expect(decodedRpcErr.method).toEqual('cfx_call');
+    expect(decodedRpcErr.params).toEqual([{ to: '0x8000000000000000000000000000000000000001' }]);
+
+    const decodedPlainErr = errorCoder.decodeError({ code: -32015, data: revertHex });
+    expect(decodedPlainErr).toBeInstanceOf(Error);
+    expect(decodedPlainErr).not.toBeInstanceOf(RPCError);
+    expect(decodedPlainErr.message).toEqual('nope!');
+    expect(decodedPlainErr.code).toEqual(-32015);
+    expect(decodedPlainErr.data).toEqual(revertHex);
+  });
+
+  test('cfx.call rejects with decoded revert reason and preserves RPCError type and metadata', async () => {
     const server = http.createServer((req, res) => {
       let body = '';
       req.on('data', chunk => {
@@ -142,10 +165,13 @@ describe('RPCError revert reason decoding', () => {
       const cfx = new Conflux({ url: `http://127.0.0.1:${server.address().port}`, networkId: 1 });
       const err = await cfx.call({ to: '0x8000000000000000000000000000000000000001', data: '0x' }).catch(e => e);
 
-      expect(err).toBeInstanceOf(Error);
+      expect(err).toBeInstanceOf(RPCError);
       expect(err.message).toEqual('nope!');
       expect(err.code).toEqual(-32015);
       expect(err.data).toEqual(revertHex);
+      expect(err.method).toEqual('cfx_call');
+      expect(Array.isArray(err.params)).toBe(true);
+      expect(err.params[0]).toMatchObject({ data: '0x' });
     } finally {
       await new Promise(resolve => server.close(resolve));
     }

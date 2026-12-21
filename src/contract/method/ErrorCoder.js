@@ -11,6 +11,10 @@ class ErrorCoder extends FunctionCoder {
         ? `${error.data.slice(0, this.signature.length).toLowerCase()}${error.data.slice(this.signature.length)}`
         : error.data;
       const { message } = this.decodeData(hex);
+      if (error instanceof Error) {
+        error.message = message;
+        return error;
+      }
       const decoded = new Error(message);
       if (error.code !== undefined) {
         decoded.code = error.code;
