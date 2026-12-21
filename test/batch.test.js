@@ -82,15 +82,19 @@ test('RPC methods request builder', async () => {
   // by the batch when it executes, after the RPC network has been resolved.
   const callOptions = { from: account.address, to: targetAddress, value: 1 };
   const callRequest = conflux.cfx.call.request(callOptions);
-  expect(callRequest).toEqual({
-    request: {
-      method: 'cfx_call',
-      params: [callOptions, undefined],
-    },
+  expect(callRequest.request).toEqual({
+    method: 'cfx_call',
+    params: [callOptions, undefined],
   });
+  // the snapshot is independent from the caller's object
+  expect(callRequest.request.params[0]).not.toBe(callOptions);
+  // the deferred metadata is enumerable, so it survives `{ ...request, decoder }`
+  expect(Object.keys(callRequest).sort()).toEqual(['formatRequest', 'request', 'txAddresses']);
+  callOptions.value = 2;
+  expect(callRequest.request.params[0].value).toEqual(1);
 
   const batch = new BatchRequester(conflux);
-  batch.add(callRequest);
+  batch.add({ ...callRequest, decoder: format.bigUInt });
   await batch._prepareTxCommonInfo();
   expect(callRequest.request.params[0]).toEqual({
     from: account.address,

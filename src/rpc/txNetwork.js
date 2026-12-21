@@ -56,25 +56,38 @@ function assertTxNetworkId(tx, networkId) {
 }
 
 /**
- * Snapshot a transaction's address fields so later caller mutations cannot hide prefixed entries.
+ * Take an independent snapshot of a transaction's options, so later mutations by the caller
+ * can neither change the request that is sent nor hide prefixed addresses from validation.
  *
  * @param {object} tx
  * @return {object|undefined}
  */
-function snapshotTxAddresses(tx) {
+function snapshotTxOptions(tx) {
   if (!tx) {
     return undefined;
   }
-  const entries = tx.accessList instanceof AccessList ? tx.accessList.entries : tx.accessList;
-  const accessList = Array.isArray(entries)
-    ? entries.map(entry => {
-      if (entry instanceof AccessListEntry) {
-        return new AccessListEntry(entry.address, entry.storageKeys, entry.networkId);
+  const snapshot = {};
+  Object.keys(tx).forEach(key => {
+    let value = tx[key];
+    if (key === 'accessList') {
+      const entries = value instanceof AccessList ? value.entries : value;
+      if (Array.isArray(entries)) {
+        value = entries.map(entry => {
+          if (entry instanceof AccessListEntry) {
+            return new AccessListEntry(entry.address, [...entry.storageKeys], entry.networkId);
+          }
+          if (Array.isArray(entry)) {
+            return [entry[0], Array.isArray(entry[1]) ? [...entry[1]] : entry[1]];
+          }
+          return entry ? { ...entry, storageKeys: Array.isArray(entry.storageKeys) ? [...entry.storageKeys] : entry.storageKeys } : entry;
+        });
       }
-      return Array.isArray(entry) ? [entry[0]] : entry && { address: entry.address };
-    })
-    : tx.accessList;
-  return { from: tx.from, to: tx.to, accessList };
+    } else if (Buffer.isBuffer(value)) {
+      value = Buffer.from(value);
+    }
+    snapshot[key] = value;
+  });
+  return snapshot;
 }
 
 /**
@@ -119,5 +132,5 @@ module.exports = {
   assertTxNetworkId,
   hasTxNetworkPrefix,
   getCheckedStatus,
-  snapshotTxAddresses,
+  snapshotTxOptions,
 };

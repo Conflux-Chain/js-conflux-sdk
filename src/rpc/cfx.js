@@ -5,7 +5,7 @@ const addressUtil = require('../util/address');
 const CONST = require('../CONST');
 const { decodeCfxAddress, ADDRESS_TYPES } = require('../util/address');
 const PendingTransaction = require('../subscribe/PendingTransaction');
-const { assertTxChainId, assertTxNetworkId, hasTxNetworkPrefix, getCheckedStatus, snapshotTxAddresses } = require('./txNetwork');
+const { assertTxChainId, assertTxNetworkId, hasTxNetworkPrefix, getCheckedStatus, snapshotTxOptions } = require('./txNetwork');
 const Contract = require('../contract');
 const RPCTypes = require('./types/index');
 const {
@@ -418,6 +418,39 @@ class CFX extends RPCMethodFactory {
     };
   }
 
+  /**
+   * Build a request descriptor for `cfx_call` or `cfx_estimateGasAndCollateral` whose addresses
+   * are formatted when the batch executes, because the RPC network is maybe unknown until then.
+   * The snapshot of the options is used for both validation and formatting.
+   *
+   * @private
+   */
+  _deferredCallRequest(method, options, epochNumber, decoder) {
+    // an independent snapshot, so caller's mutations after building can not change the request
+    const tx = snapshotTxOptions(options);
+    const result = {
+      request: {
+        method,
+        params: [
+          tx,
+          epochNumber,
+        ],
+      },
+      // the addresses can only be formatted after the batch has resolved and checked the RPC network
+      formatRequest: networkId => {
+        result.request.params[0] = this.conflux._formatCallTx(tx, networkId);
+      },
+    };
+    if (tx) {
+      // enumerable, so it survives `{ ...conflux.cfx.call.request(options), decoder }`
+      result.txAddresses = tx;
+    }
+    if (decoder) {
+      result.decoder = decoder;
+    }
+    return result;
+  }
+
   _addRequestBuilderToCall() {
     const self = this;
 
@@ -426,26 +459,7 @@ class CFX extends RPCMethodFactory {
     }
 
     wrapper.request = function (options, epochNumber) {
-      const txAddresses = snapshotTxAddresses(options);
-      const result = {
-        request: {
-          method: 'cfx_call',
-          params: [
-            options,
-            format.epochNumberOrBlockHash(epochNumber),
-          ],
-        },
-      };
-      // the addresses can only be formatted after the batch has resolved and checked the RPC network
-      Object.defineProperty(result, 'formatRequest', {
-        value: networkId => {
-          result.request.params[0] = self.conflux._formatCallTx(options, networkId);
-        },
-      });
-      if (txAddresses) {
-        Object.defineProperty(result, 'txAddresses', { value: txAddresses });
-      }
-      return result;
+      return self._deferredCallRequest('cfx_call', options, format.epochNumberOrBlockHash(epochNumber));
     };
 
     return wrapper;
@@ -459,27 +473,7 @@ class CFX extends RPCMethodFactory {
     }
 
     wrapper.request = function (options, epochNumber) {
-      const txAddresses = snapshotTxAddresses(options);
-      const result = {
-        request: {
-          method: 'cfx_estimateGasAndCollateral',
-          params: [
-            options,
-            format.epochNumber.$or(undefined)(epochNumber),
-          ],
-        },
-        decoder: cfxFormat.estimate,
-      };
-      // the addresses can only be formatted after the batch has resolved and checked the RPC network
-      Object.defineProperty(result, 'formatRequest', {
-        value: networkId => {
-          result.request.params[0] = self.conflux._formatCallTx(options, networkId);
-        },
-      });
-      if (txAddresses) {
-        Object.defineProperty(result, 'txAddresses', { value: txAddresses });
-      }
-      return result;
+      return self._deferredCallRequest('cfx_estimateGasAndCollateral', options, format.epochNumber.$or(undefined)(epochNumber), cfxFormat.estimate);
     };
 
     return wrapper;
@@ -523,9 +517,12 @@ class CFX extends RPCMethodFactory {
       }
       return statusPromise;
     };
+    // The RPC network is needed when there are prefixed addresses to validate,
+    // or when a read has to format a hex `from` into a base32 address for the RPC.
     const needStatus = !isDefined(networkId) && hasTxNetworkPrefix(addresses);
+    const needStatusForRead = !isDefined(networkId) && !this.conflux.useHexAddressInParameter;
     const readRPC = async read => {
-      if (needStatus) {
+      if (needStatus || needStatusForRead) {
         await getStatus();
       }
       return read();

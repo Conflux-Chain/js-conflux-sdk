@@ -396,6 +396,41 @@ describe('client without networkId', () => {
     expect(sendBatch).not.toHaveBeenCalled();
   });
 
+  test('call.request snapshot is independent and its deferred formatting survives descriptor spread', async () => {
+    const conflux = new Conflux({ url: 'http://localhost:12537' });
+    jest.spyOn(conflux.cfx, 'getStatus').mockResolvedValue(status(1029));
+    const sendBatch = jest.spyOn(conflux.provider, 'batch').mockResolvedValue([{ gasUsed: '0x5208', gasLimit: '0x5208', storageCollateralized: '0x0' }, '0x']);
+    const options = { to: MAINNET_ADDRESS, data: '0x01', value: BigInt(1), accessList: [{ address: MAINNET_ADDRESS, storageKeys: [...STORAGE_KEYS] }] };
+
+    const batch = conflux.BatchRequest();
+    batch.add({ ...conflux.cfx.estimateGasAndCollateral.request(options), decoder: x => x });
+    batch.add({ ...conflux.cfx.call.request(options), decoder: x => x });
+    options.data = '0x02';
+    options.accessList[0].storageKeys.push('0x0000000000000000000000000000000000000000000000000000000000000004');
+
+    await batch.execute();
+    const [estimate, call] = sendBatch.mock.calls[0][0];
+    expect(estimate.params[0]).toEqual({
+      to: MAINNET_ADDRESS, data: '0x01', value: '0x1', accessList: [{ address: MAINNET_ADDRESS, storageKeys: [...STORAGE_KEYS] }],
+    });
+    expect(call.params[0]).toEqual(estimate.params[0]);
+  });
+
+  test('populateTransaction resolves the RPC network before formatting a hex sender for a nonce read', async () => {
+    const conflux = new Conflux({ url: 'http://localhost:12537' });
+    const getStatus = jest.spyOn(conflux.cfx, 'getStatus').mockResolvedValue(status(1029));
+    const getNonce = jest.spyOn(conflux.advanced, 'getNextUsableNonce').mockResolvedValue(BigInt(1));
+    jest.spyOn(conflux.cfx, 'epochNumber').mockResolvedValue(1);
+    jest.spyOn(conflux.cfx, 'gasPrice').mockResolvedValue(BigInt(1));
+    jest.spyOn(conflux.cfx, 'getBlockByEpochNumber').mockResolvedValue({ baseFeePerGas: null });
+
+    const options = { ...common, nonce: undefined, from: HEX_ADDRESS, to: HEX_ADDRESS, gasPrice: 1, chainId: 1029 };
+    await conflux.cfx.populateTransaction(options);
+    expect(getStatus).toHaveBeenCalledTimes(1);
+    expect(getNonce).toHaveBeenCalledWith(MAINNET_ADDRESS);
+    expect(options.from).toEqual(MAINNET_ADDRESS);
+  });
+
   test('populateTransaction rejects sender/chainId mismatch before RPC reads or mutating options', async () => {
     const conflux = new Conflux({ url: 'http://localhost:12537', networkId: 1029 });
     const request = jest.spyOn(conflux.provider, 'request');
@@ -459,6 +494,37 @@ describe('client without networkId', () => {
     expect(getNonce).toHaveBeenCalledWith(format.address(hexFrom, 1029));
     const nonces = sendBatch.mock.calls[0][0].map(req => Transaction.decodeRaw(req.params[0]).nonce);
     expect(nonces).toEqual([BigInt(3), BigInt(4)]);
+  });
+
+  test('BatchRequester keeps an explicit chainId of 0', async () => {
+    const conflux = new Conflux({ url: 'http://localhost:12537' });
+    const getStatus = jest.spyOn(conflux.cfx, 'getStatus').mockResolvedValue(status(1029));
+    const sendBatch = jest.spyOn(conflux.provider, 'batch').mockResolvedValue(['0x1']);
+
+    const batch = conflux.BatchRequest();
+    batch.addTransaction({ ...common, from: HEX_ADDRESS, to: HEX_ADDRESS, gasPrice: 1, chainId: 0 });
+    await batch.execute();
+
+    expect(sendBatch.mock.calls[0][0][0].params[0].chainId).toEqual('0x0');
+    // the status is only read to format the addresses, the explicit chainId 0 is kept
+    expect(getStatus).toHaveBeenCalledTimes(1);
+  });
+
+  test('BatchRequester accepts an Account instance as from', async () => {
+    const conflux = new Conflux({ url: 'http://localhost:12537', networkId: 1029 });
+    const account = conflux.wallet.addPrivateKey(KEY);
+    const getNonce = jest.spyOn(conflux.advanced, 'getNextUsableNonce').mockResolvedValue(BigInt(3));
+    const sendBatch = jest.spyOn(conflux.provider, 'batch').mockResolvedValue(['0x1', '0x1']);
+
+    const batch = conflux.BatchRequest();
+    batch.addTransaction({ ...common, nonce: undefined, from: account, to: HEX_ADDRESS, gasPrice: 1 });
+    batch.addTransaction({ ...common, from: account, to: HEX_ADDRESS, gasPrice: 1, nonce: 5 });
+    await batch.execute();
+
+    expect(getNonce).toHaveBeenCalledTimes(1);
+    const nonces = sendBatch.mock.calls[0][0].map(req => Transaction.decodeRaw(req.params[0]).nonce);
+    expect(nonces).toEqual([BigInt(3), BigInt(5)]);
+    expect(Transaction.decodeRaw(sendBatch.mock.calls[0][0][0].params[0]).from).toEqual(account.address);
   });
 
   test('node-signed sendTransaction rejects prefixed addresses conflicting with explicit chainId', async () => {

@@ -2,6 +2,7 @@ const RPCError = require('../provider/RPCError');
 const Transaction = require('../Transaction');
 const CONST = require('../CONST');
 const format = require('../util/format');
+const addressUtil = require('../util/address');
 const {
   isDefined,
   normalizeTxType,
@@ -212,10 +213,10 @@ class BatchRequester {
         txObjectsToCheck.push(req.params[0]);
       }
     }
-    // the nonce RPC needs the network to format the `from` address
-    const needsNonceNetwork = sendTxs.some(tx => tx.from && this.conflux.wallet.has(`${tx.from}`) && !isDefined(tx.nonce));
+    // the RPC needs the network to format hex addresses into base32, for the nonce lookup and for node-signed sends
+    const needsNetworkForFormatting = !this.conflux.useHexAddressInParameter && sendTxs.length > 0;
     if (!isDefined(networkId)) {
-      if (sendTxs.some(tx => !tx.chainId) || txObjectsToCheck.some(hasTxNetworkPrefix) || needsNonceNetwork) {
+      if (sendTxs.some(tx => !isDefined(tx.chainId)) || txObjectsToCheck.some(hasTxNetworkPrefix) || needsNetworkForFormatting) {
         const status = await getCheckedStatus(this.conflux, txObjectsToCheck);
         networkId = status.networkId;
         defaultChainId = status.chainId;
@@ -247,7 +248,7 @@ class BatchRequester {
         const draft = { ...tx };
         assertTxNetworkId(draft, networkId);
 
-        if (!draft.chainId) {
+        if (!isDefined(draft.chainId)) {
           draft.chainId = defaultChainId;
         }
         assertTxChainId(draft, draft.chainId);
@@ -434,7 +435,9 @@ class BatchRequester {
    * @return {string}
    */
   _nonceKey(from) {
-    return format.hexAddress(from).toLowerCase();
+    // `from` may be an Account instance, a Buffer, a hex or a base32 address
+    const decoded = addressUtil.decodeNetworkAddress(from);
+    return format.hexAddress(decoded ? Buffer.from(decoded.hexAddress) : from).toLowerCase();
   }
 
   async _getNextNonce(from) {
