@@ -1,6 +1,8 @@
-const { Conflux, format } = require('../src');
+const { Conflux, Transaction, CONST, format } = require('../src');
 const cfxFormat = require('../src/rpc/types/formatter');
 const BatchRequester = require('../src/rpc/BatchRequester');
+const BaseProvider = require('../src/provider/BaseProvider');
+const RPCError = require('../src/provider/RPCError');
 
 const conflux = new Conflux({
   url: 'http://localhost:12537',
@@ -262,4 +264,249 @@ test('BatchRequester omits null gas and storageLimit when estimating', async () 
   expect(batch.requests[2].params[0].storageLimit).toEqual(BigInt(0x40));
 
   requestSpy.mockRestore();
+});
+
+describe('BatchRequester EIP-1559 fee handling', () => {
+  const BASE_FEE = BigInt('20000000000'); // 20 GDrip
+  const PRIORITY_FEE = BigInt('1000000000'); // 1 GDrip
+  const NETWORK_GAS_PRICE = BigInt('50000000000'); // 50 GDrip
+  const STORAGE_KEY = '0x0000000000000000000000000000000000000000000000000000000000000001';
+
+  function createMockBatchConflux() {
+    const mockConflux = new Conflux({
+      url: 'http://localhost:12537',
+      networkId: 1,
+    });
+    const mockAccount = mockConflux.wallet.addPrivateKey('0x7d2fb0bafa614aa26c1776b7dc2f79e1d0598aeaf57c6e526c35e9e427ac823f');
+    jest.spyOn(mockConflux.cfx, 'epochNumber').mockResolvedValue(100);
+    jest.spyOn(mockConflux.cfx, 'gasPrice').mockResolvedValue(NETWORK_GAS_PRICE);
+    jest.spyOn(mockConflux.cfx, 'maxPriorityFeePerGas').mockResolvedValue(PRIORITY_FEE);
+    jest.spyOn(mockConflux.cfx, 'getBlockByEpochNumber').mockResolvedValue({
+      baseFeePerGas: BASE_FEE,
+    });
+    jest.spyOn(mockConflux.advanced, 'getNextUsableNonce').mockResolvedValue(BigInt(0));
+    jest.spyOn(mockConflux.cfx, 'estimateGasAndCollateral').mockResolvedValue({
+      gasLimit: BigInt(21000),
+      storageCollateralized: BigInt(0),
+    });
+    const batchSpy = jest.spyOn(mockConflux.provider, 'batch').mockImplementation(
+      async reqs => reqs.map((_, i) => `0x${String(i + 1).padStart(64, '0')}`),
+    );
+    return { mockConflux, mockAccount, batchSpy };
+  }
+
+  test('signs as EIP-1559 when only maxFeePerGas is set', async () => {
+    const { mockConflux, mockAccount, batchSpy } = createMockBatchConflux();
+    const batch = new BatchRequester(mockConflux);
+    const maxFeePerGas = BigInt('5000000000');
+
+    batch.addTransaction({
+      from: mockAccount.address,
+      to: targetAddress,
+      value: 1,
+      maxFeePerGas,
+    });
+
+    await batch.execute();
+
+    const sentReq = batchSpy.mock.calls[0][0][0];
+    expect(sentReq.method).toEqual('cfx_sendRawTransaction');
+    const decoded = Transaction.decodeRaw(sentReq.params[0]);
+    expect(decoded.type).toEqual(CONST.TRANSACTION_TYPE_EIP1559);
+    expect(decoded.maxFeePerGas).toEqual(maxFeePerGas);
+    expect(decoded.maxPriorityFeePerGas).toEqual(PRIORITY_FEE);
+    expect(decoded.gasPrice).toBeUndefined();
+    expect(mockConflux.cfx.gasPrice).not.toHaveBeenCalled();
+  });
+
+  test('signs as EIP-1559 when only maxPriorityFeePerGas is set', async () => {
+    const { mockConflux, mockAccount, batchSpy } = createMockBatchConflux();
+    const batch = new BatchRequester(mockConflux);
+    const maxPriorityFeePerGas = BigInt('2000000000');
+
+    batch.addTransaction({
+      from: mockAccount.address,
+      to: targetAddress,
+      value: 1,
+      maxPriorityFeePerGas,
+    });
+
+    await batch.execute();
+
+    const sentReq = batchSpy.mock.calls[0][0][0];
+    const decoded = Transaction.decodeRaw(sentReq.params[0]);
+    expect(decoded.type).toEqual(CONST.TRANSACTION_TYPE_EIP1559);
+    expect(decoded.maxPriorityFeePerGas).toEqual(maxPriorityFeePerGas);
+    expect(decoded.maxFeePerGas).toEqual(maxPriorityFeePerGas + BASE_FEE * BigInt(2));
+    expect(decoded.gasPrice).toBeUndefined();
+    expect(mockConflux.cfx.gasPrice).not.toHaveBeenCalled();
+  });
+
+  test('signs as EIP-1559 when accessList and maxFeePerGas are set', async () => {
+    const { mockConflux, mockAccount, batchSpy } = createMockBatchConflux();
+    const batch = new BatchRequester(mockConflux);
+    const maxFeePerGas = BigInt('6000000000');
+
+    batch.addTransaction({
+      from: mockAccount.address,
+      to: targetAddress,
+      value: 1,
+      accessList: [{ address: targetAddress, storageKeys: [STORAGE_KEY] }],
+      maxFeePerGas,
+    });
+
+    await batch.execute();
+
+    const sentReq = batchSpy.mock.calls[0][0][0];
+    const decoded = Transaction.decodeRaw(sentReq.params[0]);
+    expect(decoded.type).toEqual(CONST.TRANSACTION_TYPE_EIP1559);
+    expect(decoded.maxFeePerGas).toEqual(maxFeePerGas);
+    expect(decoded.maxPriorityFeePerGas).toEqual(PRIORITY_FEE);
+    expect(decoded.gasPrice).toBeUndefined();
+  });
+
+  test('signs as EIP-1559 when type: 2 and maxFeePerGas are set', async () => {
+    const { mockConflux, mockAccount, batchSpy } = createMockBatchConflux();
+    const batch = new BatchRequester(mockConflux);
+    const maxFeePerGas = BigInt('7000000000');
+
+    batch.addTransaction({
+      from: mockAccount.address,
+      to: targetAddress,
+      value: 1,
+      type: 2,
+      maxFeePerGas,
+    });
+
+    await batch.execute();
+
+    const sentReq = batchSpy.mock.calls[0][0][0];
+    const decoded = Transaction.decodeRaw(sentReq.params[0]);
+    expect(decoded.type).toEqual(CONST.TRANSACTION_TYPE_EIP1559);
+    expect(decoded.maxFeePerGas).toEqual(maxFeePerGas);
+    expect(decoded.maxPriorityFeePerGas).toEqual(PRIORITY_FEE);
+    expect(decoded.gasPrice).toBeUndefined();
+  });
+
+  test('signs as EIP-1559 when both maxFeePerGas and maxPriorityFeePerGas are set', async () => {
+    const { mockConflux, mockAccount, batchSpy } = createMockBatchConflux();
+    const batch = new BatchRequester(mockConflux);
+    const maxFeePerGas = BigInt('8000000000');
+    const maxPriorityFeePerGas = BigInt('1500000000');
+
+    batch.addTransaction({
+      from: mockAccount.address,
+      to: targetAddress,
+      value: 1,
+      maxFeePerGas,
+      maxPriorityFeePerGas,
+    });
+
+    await batch.execute();
+
+    const sentReq = batchSpy.mock.calls[0][0][0];
+    const decoded = Transaction.decodeRaw(sentReq.params[0]);
+    expect(decoded.type).toEqual(CONST.TRANSACTION_TYPE_EIP1559);
+    expect(decoded.maxFeePerGas).toEqual(maxFeePerGas);
+    expect(decoded.maxPriorityFeePerGas).toEqual(maxPriorityFeePerGas);
+    expect(decoded.gasPrice).toBeUndefined();
+    expect(mockConflux.cfx.gasPrice).not.toHaveBeenCalled();
+    expect(mockConflux.cfx.maxPriorityFeePerGas).not.toHaveBeenCalled();
+    expect(mockConflux.cfx.getBlockByEpochNumber).not.toHaveBeenCalled();
+  });
+
+  test('rejects gasPrice combined with EIP-1559 fields or type 2', async () => {
+    const { mockConflux, mockAccount } = createMockBatchConflux();
+
+    for (const tx of [
+      { from: mockAccount.address, to: targetAddress, value: 1, gasPrice: 1e9, maxFeePerGas: 2e9 },
+      { from: mockAccount.address, to: targetAddress, value: 1, gasPrice: 1e9, maxPriorityFeePerGas: 1e9 },
+      { from: mockAccount.address, to: targetAddress, value: 1, type: 2, gasPrice: 1e9 },
+    ]) {
+      const batch = new BatchRequester(mockConflux);
+      batch.addTransaction(tx);
+      await expect(batch.execute()).rejects.toThrow('`gasPrice`');
+    }
+  });
+
+  test('keeps legacy behavior when no fee fields are set', async () => {
+    const { mockConflux, mockAccount, batchSpy } = createMockBatchConflux();
+    const batch = new BatchRequester(mockConflux);
+
+    batch.addTransaction({
+      from: mockAccount.address,
+      to: targetAddress,
+      value: 1,
+    });
+
+    await batch.execute();
+
+    const sentReq = batchSpy.mock.calls[0][0][0];
+    const decoded = Transaction.decodeRaw(sentReq.params[0]);
+    expect(decoded.type).toEqual(CONST.TRANSACTION_TYPE_LEGACY);
+    expect(decoded.gasPrice).toEqual(NETWORK_GAS_PRICE);
+  });
+});
+
+describe('BatchRequester local signing parameter stripping', () => {
+  test('strips extra password param when rewriting cfx_sendTransaction to cfx_sendRawTransaction', async () => {
+    const infoLogs = [];
+    const errorLogs = [];
+    const sentBatches = [];
+
+    class MockBatchProvider extends BaseProvider {
+      async _requestBatch(dataArray) {
+        sentBatches.push(dataArray);
+        return dataArray.map(item => ({
+          jsonrpc: '2.0',
+          id: item.id,
+          error: { code: -32000, message: 'tx rejected' },
+        }));
+      }
+    }
+
+    const mockConflux = new Conflux({ networkId: 1 });
+    mockConflux.provider = new MockBatchProvider({
+      url: 'http://localhost:12537',
+      logger: {
+        info: entry => infoLogs.push(entry),
+        error: entry => errorLogs.push(entry),
+      },
+    });
+    const mockAccount = mockConflux.wallet.addPrivateKey('0x7d2fb0bafa614aa26c1776b7dc2f79e1d0598aeaf57c6e526c35e9e427ac823f');
+    jest.spyOn(mockConflux.cfx, 'epochNumber').mockResolvedValue(100);
+    jest.spyOn(mockConflux.cfx, 'gasPrice').mockResolvedValue(BigInt('1000000000'));
+    jest.spyOn(mockConflux.advanced, 'getNextUsableNonce').mockResolvedValue(BigInt(0));
+    jest.spyOn(mockConflux.cfx, 'estimateGasAndCollateral').mockResolvedValue({
+      gasLimit: BigInt(21000),
+      storageCollateralized: BigInt(0),
+    });
+
+    const secretPassword = 'super-secret-unlock-password';
+    const batch = new BatchRequester(mockConflux);
+    batch.add({
+      request: {
+        method: 'cfx_sendTransaction',
+        params: [
+          {
+            from: mockAccount.address,
+            to: targetAddress,
+            value: 1,
+          },
+          secretPassword,
+        ],
+      },
+    });
+
+    const results = await batch.execute();
+
+    expect(sentBatches).toHaveLength(1);
+    expect(sentBatches[0][0].method).toEqual('cfx_sendRawTransaction');
+    expect(sentBatches[0][0].params).toHaveLength(1);
+    expect(JSON.stringify(sentBatches)).not.toContain(secretPassword);
+    expect(JSON.stringify(infoLogs)).not.toContain(secretPassword);
+    expect(JSON.stringify(errorLogs)).not.toContain(secretPassword);
+    expect(results[0]).toBeInstanceOf(RPCError);
+    expect(JSON.stringify(results[0])).not.toContain(secretPassword);
+  });
 });

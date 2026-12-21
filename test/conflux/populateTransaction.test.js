@@ -94,4 +94,94 @@ describe('CFX.populateTransaction EIP-1559 fee normalization', () => {
       maxPriorityFeePerGas: BigInt(0),
     })).rejects.toThrow('`gasPrice` should not be set with `maxFeePerGas` or `maxPriorityFeePerGas`');
   });
+
+  test('preserves explicit maxFeePerGas when baseFeePerGas is 0n, null, or 1e9', async () => {
+    for (const baseFee of [BigInt(0), null, BigInt(1e9)]) {
+      const conflux = createMockConflux();
+      conflux.cfx.getBlockByEpochNumber.mockResolvedValue({ baseFeePerGas: baseFee });
+      const gasPriceSpy = jest.spyOn(conflux.cfx, 'gasPrice').mockResolvedValue(BigInt('50000000000'));
+
+      const populated = await conflux.cfx.populateTransaction({
+        from: FROM,
+        to: TO,
+        value: 1,
+        maxFeePerGas: BigInt('5000000000'),
+      });
+
+      expect(populated.type).toEqual(CONST.TRANSACTION_TYPE_EIP1559);
+      expect(populated.maxFeePerGas).toEqual(BigInt('5000000000'));
+      expect(populated.maxPriorityFeePerGas).toEqual(BigInt('1000000000'));
+      expect(populated.gasPrice).toBeUndefined();
+      expect(gasPriceSpy).not.toHaveBeenCalled();
+    }
+  });
+
+  test('populates default maxFeePerGas when baseFeePerGas is 0n or null and only maxPriorityFeePerGas is set', async () => {
+    for (const baseFee of [BigInt(0), null]) {
+      const conflux = createMockConflux();
+      conflux.cfx.getBlockByEpochNumber.mockResolvedValue({ baseFeePerGas: baseFee });
+
+      const populated = await conflux.cfx.populateTransaction({
+        from: FROM,
+        to: TO,
+        value: 1,
+        maxPriorityFeePerGas: BigInt('2000000000'),
+      });
+
+      expect(populated.type).toEqual(CONST.TRANSACTION_TYPE_EIP1559);
+      expect(populated.maxPriorityFeePerGas).toEqual(BigInt('2000000000'));
+      expect(populated.maxFeePerGas).toEqual(BigInt('2000000000'));
+    }
+  });
+
+  test('normalizes hex type "0x2" identically to numeric type 2', async () => {
+    const conflux = createMockConflux();
+
+    const txNum = await conflux.cfx.populateTransaction({
+      from: FROM,
+      to: TO,
+      value: 1,
+      type: 2,
+    });
+    const txHex = await conflux.cfx.populateTransaction({
+      from: FROM,
+      to: TO,
+      value: 1,
+      type: '0x2',
+    });
+
+    expect(txHex.type).toEqual(CONST.TRANSACTION_TYPE_EIP1559);
+    expect(txHex).toEqual(txNum);
+  });
+
+  test('rejects maxFeePerGas < maxPriorityFeePerGas for both type 2 and hex type "0x2"', async () => {
+    const conflux = createMockConflux();
+
+    for (const type of [2, '0x2']) {
+      await expect(conflux.cfx.populateTransaction({
+        from: FROM,
+        to: TO,
+        value: 1,
+        type,
+        maxFeePerGas: BigInt('500000000'),
+        maxPriorityFeePerGas: BigInt('1000000000'),
+      })).rejects.toThrow('`maxFeePerGas` should not be less than `maxPriorityFeePerGas`');
+    }
+  });
+
+  test('populates gasPrice when gasPrice is null on legacy transaction', async () => {
+    const conflux = createMockConflux();
+    conflux.cfx.getBlockByEpochNumber.mockResolvedValue({ baseFeePerGas: null });
+    jest.spyOn(conflux.cfx, 'gasPrice').mockResolvedValue(BigInt('3000000000'));
+
+    const populated = await conflux.cfx.populateTransaction({
+      from: FROM,
+      to: TO,
+      value: 1,
+      gasPrice: null,
+    });
+
+    expect(populated.type).toEqual(CONST.TRANSACTION_TYPE_LEGACY);
+    expect(populated.gasPrice).toEqual(BigInt('3000000000'));
+  });
 });
