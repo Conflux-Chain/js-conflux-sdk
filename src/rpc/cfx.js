@@ -431,11 +431,17 @@ class CFX extends RPCMethodFactory {
         request: {
           method: 'cfx_call',
           params: [
-            self.conflux._formatCallTx(options),
+            options,
             format.epochNumberOrBlockHash(epochNumber),
           ],
         },
       };
+      // the addresses can only be formatted after the batch has resolved and checked the RPC network
+      Object.defineProperty(result, 'formatRequest', {
+        value: networkId => {
+          result.request.params[0] = self.conflux._formatCallTx(options, networkId);
+        },
+      });
       if (txAddresses) {
         Object.defineProperty(result, 'txAddresses', { value: txAddresses });
       }
@@ -458,12 +464,18 @@ class CFX extends RPCMethodFactory {
         request: {
           method: 'cfx_estimateGasAndCollateral',
           params: [
-            self.conflux._formatCallTx(options),
+            options,
             format.epochNumber.$or(undefined)(epochNumber),
           ],
         },
         decoder: cfxFormat.estimate,
       };
+      // the addresses can only be formatted after the batch has resolved and checked the RPC network
+      Object.defineProperty(result, 'formatRequest', {
+        value: networkId => {
+          result.request.params[0] = self.conflux._formatCallTx(options, networkId);
+        },
+      });
       if (txAddresses) {
         Object.defineProperty(result, 'txAddresses', { value: txAddresses });
       }
@@ -525,7 +537,7 @@ class CFX extends RPCMethodFactory {
       options.chainId = isDefined(networkId) ? networkId : (await getStatus()).chainId;
     }
 
-    addressUtil.assertNetworkId(from, options.chainId, '`from` address\'s networkId does not match transaction chainId');
+    assertTxChainId(addresses, options.chainId);
 
     if (options.nonce === undefined) {
       options.nonce = await readRPC(() => this.conflux.advanced.getNextUsableNonce(this._formatAddress(from, resolvedNetworkId)));

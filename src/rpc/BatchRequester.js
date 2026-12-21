@@ -27,6 +27,7 @@ class BatchRequester {
     this.requests = [];
     this.decoders = [];
     this.txAddressChecks = [];
+    this.requestFormatters = [];
     this.accountNextNonces = {};
     this.accountUsedNonces = {};
     this._resolvedNetworkId = undefined;
@@ -50,10 +51,11 @@ class BatchRequester {
    * Use RPC method's request method to build request:
    * batchRequester.add(conflux.cfx.getBalance.request('cfxtest:aasm4c231py7j34fghntcfkdt2nm9xv1tu6jd3r1s7'));
    */
-  add({ request, decoder = any => any, txAddresses }) {
+  add({ request, decoder = any => any, txAddresses, formatRequest }) {
     this.requests.push(request);
     this.decoders.push(decoder);
     this.txAddressChecks.push(txAddresses);
+    this.requestFormatters.push(formatRequest);
   }
 
   addTransaction(txOption) {
@@ -72,6 +74,7 @@ class BatchRequester {
     this.requests = [];
     this.decoders = [];
     this.txAddressChecks = [];
+    this.requestFormatters = [];
     this.accountNextNonces = {};
     this.accountUsedNonces = {};
     this._resolvedNetworkId = undefined;
@@ -209,8 +212,10 @@ class BatchRequester {
         txObjectsToCheck.push(req.params[0]);
       }
     }
+    // the nonce RPC needs the network to format the `from` address
+    const needsNonceNetwork = sendTxs.some(tx => tx.from && this.conflux.wallet.has(`${tx.from}`) && !isDefined(tx.nonce));
     if (!isDefined(networkId)) {
-      if (sendTxs.some(tx => !tx.chainId) || txObjectsToCheck.some(hasTxNetworkPrefix)) {
+      if (sendTxs.some(tx => !tx.chainId) || txObjectsToCheck.some(hasTxNetworkPrefix) || needsNonceNetwork) {
         const status = await getCheckedStatus(this.conflux, txObjectsToCheck);
         networkId = status.networkId;
         defaultChainId = status.chainId;
@@ -219,6 +224,14 @@ class BatchRequester {
       txObjectsToCheck.forEach(tx => assertTxNetworkId(tx, networkId));
     }
     this._resolvedNetworkId = networkId;
+
+    // requests built by `call.request` and `estimateGasAndCollateral.request` keep the original addresses
+    // until the RPC network is known, so format them now.
+    this.requestFormatters.forEach(formatRequest => {
+      if (formatRequest) {
+        formatRequest(networkId);
+      }
+    });
 
     const txEntries = [];
     let needsEpochHeight = false;
@@ -399,7 +412,7 @@ class BatchRequester {
   }
 
   _markNonceUsed(from, nonce) {
-    from = format.address(from, this._effectiveNetworkId());
+    from = this._nonceKey(from);
     nonce = format.bigUInt(nonce);
 
     if (!this.accountUsedNonces[from]) {
@@ -409,18 +422,26 @@ class BatchRequester {
   }
 
   _isNonceUsed(from, nonce) {
-    from = format.address(from, this._effectiveNetworkId());
+    from = this._nonceKey(from);
     nonce = format.bigUInt(nonce);
 
     return this.accountUsedNonces[from] && this.accountUsedNonces[from][nonce];
   }
 
+  /**
+   * The nonce caches are keyed by the hex address, which does not depend on a resolved network ID.
+   * @param {string} from
+   * @return {string}
+   */
+  _nonceKey(from) {
+    return format.hexAddress(from).toLowerCase();
+  }
+
   async _getNextNonce(from) {
-    const networkId = this._effectiveNetworkId();
-    const key = format.address(from, networkId);
+    const key = this._nonceKey(from);
     let _nonce = this.accountNextNonces[key];
     if (_nonce === undefined) {
-      const rpcFrom = this.conflux._formatAddress(from, networkId);
+      const rpcFrom = this.conflux._formatAddress(from, this._effectiveNetworkId());
       _nonce = await this.conflux.advanced.getNextUsableNonce(rpcFrom);
     }
     //

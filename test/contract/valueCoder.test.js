@@ -89,6 +89,11 @@ test('address', () => {
     '0x0000000000000000000000000000000000000000000000000000000000000000',
   );
 
+  // A standalone coder with a configured networkId rejects base32 addresses of other networks,
+  // exactly like a coder owned by a contract
+  expect(() => coder.encode(format.address('0x1123456789012345678901234567890123456789', 1029)))
+    .toThrow('address argument\'s networkId does not match the contract\'s networkId');
+
   // Standalone ABI coder without networkId still allows arbitrary Ethereum/eSpace addresses
   const standaloneCoder = valueCoder({ type: 'address' });
   testEncode(standaloneCoder, '0x2cAD0B19Bb29D4674531D6f115237E16AFcE377c',

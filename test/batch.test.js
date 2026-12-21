@@ -27,7 +27,7 @@ const targetAddress = 'cfxtest:aasm4c231py7j34fghntcfkdt2nm9xv1tu6jd3r1s7';
   });
 }); */
 
-test('RPC methods request builder', () => {
+test('RPC methods request builder', async () => {
   /**
    * RPC method request template
     expect(conflux.cfx.epochNumber.request()).toEqual({
@@ -78,19 +78,24 @@ test('RPC methods request builder', () => {
     decoder: format.uInt,
   });
 
-  expect(conflux.cfx.call.request({
-    from: account.address,
-    to: targetAddress,
-    value: 1,
-  })).toEqual({
+  // `call.request` keeps the original options; the addresses and values are formatted
+  // by the batch when it executes, after the RPC network has been resolved.
+  const callOptions = { from: account.address, to: targetAddress, value: 1 };
+  const callRequest = conflux.cfx.call.request(callOptions);
+  expect(callRequest).toEqual({
     request: {
       method: 'cfx_call',
-      params: [{
-        from: account.address,
-        to: targetAddress,
-        value: '0x1',
-      }, undefined],
+      params: [callOptions, undefined],
     },
+  });
+
+  const batch = new BatchRequester(conflux);
+  batch.add(callRequest);
+  await batch._prepareTxCommonInfo();
+  expect(callRequest.request.params[0]).toEqual({
+    from: account.address,
+    to: targetAddress,
+    value: '0x1',
   });
 });
 

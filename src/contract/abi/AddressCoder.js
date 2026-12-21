@@ -24,7 +24,7 @@ class AddressCoder extends BaseCoder {
    * @return {Buffer}
    */
   encode(address) {
-    const expectedNetworkId = this._getExpectedNetworkId ? this._getExpectedNetworkId() : undefined;
+    const expectedNetworkId = this._getExpectedNetworkId ? this._getExpectedNetworkId() : this.networkId;
     const decoded = addressUtil.decodeNetworkAddress(address, expectedNetworkId, 'address argument\'s networkId does not match the contract\'s networkId');
     const addressBuf = decoded ? Buffer.from(decoded.hexAddress) : format.hexBuffer(format.hexAddress(address));
     if (this._shouldCheckPrefix && this._shouldCheckPrefix()) {
