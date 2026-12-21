@@ -21,6 +21,8 @@ test('ethAddressToCfxAddress', () => {
     .toEqual('0x1b716c51381e76900ebaa7999a488511a4e1fd0a');
   expect(address.ethAddressToCfxAddress('0xAB716c51381e76900EBAA7999A488511A4E1fD0a'))
     .toEqual('0x1b716c51381e76900ebaa7999a488511a4e1fd0a');
+  expect(address.ethAddressToCfxAddress('0XAB716C51381E76900EBAA7999A488511A4E1FD0A'))
+    .toEqual('0x1b716c51381e76900ebaa7999a488511a4e1fd0a');
 
   expect(() => address.ethAddressToCfxAddress('0x1234')).toThrow();
   expect(() => address.ethAddressToCfxAddress('')).toThrow();
