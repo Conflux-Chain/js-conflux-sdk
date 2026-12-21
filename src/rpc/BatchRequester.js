@@ -74,10 +74,18 @@ class BatchRequester {
         ],
       });
     }
-    if (request && request.method === SEND_TX_METHOD && Array.isArray(request.params) && request.params[0]) {
+    if (txAddresses) {
+      txAddresses = snapshotTxOptions(txAddresses);
+    }
+    if (
+      !formatRequest
+      && request
+      && (request.method === SEND_TX_METHOD || request.method === CALL_METHOD || request.method === ESTIMATE_METHOD)
+      && Array.isArray(request.params)
+    ) {
       request = {
         ...request,
-        params: [snapshotTxOptions(request.params[0]), ...request.params.slice(1)],
+        params: request.params[0] ? [snapshotTxOptions(request.params[0]), ...request.params.slice(1)] : [...request.params],
       };
     }
     this.requests.push(request);
@@ -116,9 +124,11 @@ class BatchRequester {
    */
   async execute() {
     // prepare transaction nonce and sign it
+    // Capture the configured decoding network up front so contract outputs match MethodTransaction.call
+    // and do not depend on unrelated batch entries or later networkId changes.
+    const decodeNetworkId = this.conflux.networkId;
     const _requests = [];
     await this._prepareTxCommonInfo();
-    const batchNetworkId = this._resolvedNetworkId;
     await this._prepareTxNonce();
     await this._prepareGasAndStorage();
     // eslint-disable-next-line no-plusplus
@@ -159,7 +169,7 @@ class BatchRequester {
         return data;
       }
       const decoder = this.decoders[i];
-      return decoder._decodeWithNetworkId ? decoder._decodeWithNetworkId(data, batchNetworkId) : decoder(data);
+      return decoder._decodeWithNetworkId ? decoder._decodeWithNetworkId(data, decodeNetworkId) : decoder(data);
     });
   }
 
@@ -242,13 +252,19 @@ class BatchRequester {
     // eslint-disable-next-line no-plusplus
     for (let i = 0; i < this.requests.length; i++) {
       let req = this.requests[i];
-      if (req.method === SEND_TX_METHOD && Array.isArray(req.params) && req.params[0]) {
-        // snapshot each send before the first await so caller mutations can not change what is validated or signed
+      if (
+        !this.requestFormatters[i]
+        && (req.method === SEND_TX_METHOD || req.method === CALL_METHOD || req.method === ESTIMATE_METHOD)
+        && Array.isArray(req.params)
+      ) {
+        // snapshot tx params before the first await so caller mutations can not change what is validated or sent
         req = {
           ...req,
-          params: [snapshotTxOptions(req.params[0]), ...req.params.slice(1)],
+          params: req.params[0] ? [snapshotTxOptions(req.params[0]), ...req.params.slice(1)] : [...req.params],
         };
         this.requests[i] = req;
+      }
+      if (req.method === SEND_TX_METHOD && Array.isArray(req.params) && req.params[0]) {
         sendTxs.push(req.params[0]);
       }
       if (req && isDefined(req._expectedNetworkId)) {

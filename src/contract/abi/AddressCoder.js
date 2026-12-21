@@ -17,6 +17,7 @@ class AddressCoder extends BaseCoder {
     this._getNetworkId = options._getNetworkId;
     this._shouldCheckPrefix = options._shouldCheckPrefix;
     this._getExpectedNetworkId = options._getExpectedNetworkId;
+    this._onEncodedNetworkId = options._onEncodedNetworkId;
   }
 
   /**
@@ -26,6 +27,9 @@ class AddressCoder extends BaseCoder {
   encode(address) {
     const expectedNetworkId = this._getExpectedNetworkId ? this._getExpectedNetworkId() : this.networkId;
     const decoded = addressUtil.decodeNetworkAddress(address, expectedNetworkId, 'address argument\'s networkId does not match the contract\'s networkId');
+    if (decoded && this._onEncodedNetworkId) {
+      this._onEncodedNetworkId(decoded.netId);
+    }
     const addressBuf = decoded ? Buffer.from(decoded.hexAddress) : format.hexBuffer(format.hexAddress(address));
     if (this._shouldCheckPrefix && this._shouldCheckPrefix()) {
       assert(validAddressPrefix(addressBuf), {
@@ -46,10 +50,10 @@ class AddressCoder extends BaseCoder {
     const hexAddress = stream.read(40);
     const isConfluxAddress = hexAddress.startsWith('1') || hexAddress.startsWith('0') || hexAddress.startsWith('8');
     let networkId;
-    if (stream._hasNetworkId) {
-      networkId = stream._networkId;
+    if (this._getNetworkId) {
+      networkId = stream._hasNetworkId ? stream._networkId : this._getNetworkId();
     } else {
-      networkId = this._getNetworkId ? this._getNetworkId() : this.networkId;
+      networkId = this.networkId;
     }
     const hasNetworkId = networkId !== undefined && networkId !== null;
     return (isConfluxAddress && hasNetworkId) ? format.address(`0x${hexAddress}`, networkId) : format.hexAddress(`0x${hexAddress}`);

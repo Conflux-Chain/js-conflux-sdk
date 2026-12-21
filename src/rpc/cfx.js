@@ -5,7 +5,15 @@ const addressUtil = require('../util/address');
 const CONST = require('../CONST');
 const { decodeCfxAddress, ADDRESS_TYPES } = require('../util/address');
 const PendingTransaction = require('../subscribe/PendingTransaction');
-const { assertTxChainId, assertTxNetworkId, hasTxNetworkPrefix, needsNetworkToFormat, getCheckedStatus, snapshotTxOptions } = require('./txNetwork');
+const {
+  assertTxChainId,
+  assertTxNetworkId,
+  hasTxNetworkPrefix,
+  markRequestNetworkVerified,
+  needsNetworkToFormat,
+  getCheckedStatus,
+  snapshotTxOptions,
+} = require('./txNetwork');
 const Contract = require('../contract');
 const RPCTypes = require('./types/index');
 const {
@@ -442,8 +450,10 @@ class CFX extends RPCMethodFactory {
       && (hasTxNetworkPrefix(tx) || needsNetworkToFormat(this.conflux, tx));
     if (!needsNetwork) {
       const request = buildRequest(this.conflux.networkId);
-      // in hex mode the formatted params lose address prefixes, so keep a copy-safe network constraint
-      if (this.conflux.useHexAddressInParameter && hasTxNetworkPrefix(tx)) {
+      const hasArgNetIds = tx && Array.isArray(tx._argNetworkIds) && tx._argNetworkIds.length > 0;
+      // in hex mode (or when calldata contains base32 address args), formatted params lose network prefixes,
+      // so keep a copy-safe network constraint
+      if ((this.conflux.useHexAddressInParameter && hasTxNetworkPrefix(tx)) || hasArgNetIds) {
         request._expectedNetworkId = this.conflux.networkId;
       }
       // keep the original addresses, so the batch and conflux.request can still validate them
@@ -453,13 +463,17 @@ class CFX extends RPCMethodFactory {
     }
 
     // The RPC network is unknown, so the addresses can only be formatted after the batch has resolved it.
+    // Non-address fields and Buffer addresses are normalized to JSON-safe RPC strings while preserving
+    // base32 prefixes (and encoded argument network constraints) for later validation.
     // `_deferredFormat` is enumerable so the readiness check survives object spread and JSON round-trips.
-    // The formatting callback is kept non-enumerable on the request so it survives `{ request, decoder }`
-    // destructuring, while `buildRequest` returns a clean request without either marker.
+    const deferredTx = cfxFormat.deferredCallTx(tx);
+    if (Array.isArray(tx._argNetworkIds) && tx._argNetworkIds.length > 0) {
+      deferredTx._argNetworkIds = [...tx._argNetworkIds];
+    }
     const request = {
       method,
       params: [
-        tx,
+        deferredTx,
         epochNumber,
       ],
       _deferredFormat: true,
@@ -524,8 +538,8 @@ class CFX extends RPCMethodFactory {
     } = this.conflux;
 
     // the addresses passed in, because the network prefix can be removed when they are formatted
-    const { from, to, accessList } = options;
-    const addresses = { from, to, accessList };
+    const { from, to, accessList, _argNetworkIds } = options;
+    const addresses = { from, to, accessList, _argNetworkIds };
 
     // Values read from the RPC belong to its network, which can be different from the chainId passed in.
     // So if networkId is not configured, get it from the RPC and check the addresses before the first read.
@@ -724,13 +738,15 @@ class CFX extends RPCMethodFactory {
       assertTxChainId(tx, tx.chainId);
     }
 
-    return this.conflux.request({
+    const req = {
       method: 'cfx_sendTransaction',
       params: [
         formattedTx,
         ...extra,
       ],
-    });
+    };
+    markRequestNetworkVerified(req, networkId);
+    return this.conflux.request(req);
   }
 
   /**
@@ -773,13 +789,15 @@ class CFX extends RPCMethodFactory {
         }
       }
 
-      return await this.conflux.request({
+      const req = {
         method: 'cfx_call',
         params: [
           this.conflux._formatCallTx(tx, networkId),
           format.epochNumber.$or(undefined)(epochNumber),
         ],
-      });
+      };
+      markRequestNetworkVerified(req, networkId);
+      return await this.conflux.request(req);
     } catch (e) {
       throw Contract.decodeError(e);
     }
@@ -811,13 +829,15 @@ class CFX extends RPCMethodFactory {
         }
       }
 
-      const result = await this.conflux.request({
+      const req = {
         method: 'cfx_estimateGasAndCollateral',
         params: [
           this.conflux._formatCallTx(tx, networkId),
           format.epochNumber.$or(undefined)(epochNumber),
         ],
-      });
+      };
+      markRequestNetworkVerified(req, networkId);
+      const result = await this.conflux.request(req);
       return cfxFormat.estimate(result);
     } catch (e) {
       throw Contract.decodeError(e);

@@ -13,8 +13,10 @@ class ContractMethod extends FunctionCoder {
 
   call(...args) {
     const to = this.contract.address; // dynamic get `contract.address`
-    const data = this.encodeData(args);
-    return new MethodTransaction({ to, data }, this);
+    const { value: data, networkIds } = this.contract._collectArgNetworkIds
+      ? this.contract._collectArgNetworkIds(() => this.encodeData(args))
+      : { value: this.encodeData(args), networkIds: [] };
+    return new MethodTransaction({ to, data }, this, networkIds);
   }
 }
 

@@ -15,6 +15,13 @@ function assertRequestIsReady(request) {
   }
 }
 
+function assertProviderRequestIsReady(request) {
+  assertRequestIsReady(request);
+  if (request && request._expectedNetworkId !== undefined && request._expectedNetworkId !== null) {
+    throw new Error('the request carries a network constraint that must be validated by `Conflux.request` or `BatchRequester` before submission to a provider');
+  }
+}
+
 class BaseProvider extends EventEmitter {
   /**
 
@@ -87,7 +94,7 @@ class BaseProvider extends EventEmitter {
    * > await provider.request({method: 'cfx_getBlockByHash', params: [blockHash]});
    */
   async request(req) {
-    assertRequestIsReady(req);
+    assertProviderRequestIsReady(req);
     const { method, params = [] } = req;
     const startTime = Date.now();
     const data = { jsonrpc: '2.0', id: this.requestId(), method, params };
@@ -153,7 +160,7 @@ class BaseProvider extends EventEmitter {
     if (!array.length) {
       return [];
     }
-    array.forEach(assertRequestIsReady);
+    array.forEach(assertProviderRequestIsReady);
 
     const startTime = Date.now();
     const dataArray = this._buildBatch(array);
@@ -179,7 +186,6 @@ class BaseProvider extends EventEmitter {
     const usedIds = new Set();
     return array.map(data => {
       const item = { jsonrpc: '2.0', id: this.requestId(), ...data };
-      delete item._expectedNetworkId;
       if (item.id === undefined || item.id === null || usedIds.has(item.id)) {
         item.id = this.requestId();
       }

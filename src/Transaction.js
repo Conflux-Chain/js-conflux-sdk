@@ -1,4 +1,5 @@
 const { keccak256, ecdsaSign, ecdsaRecover, privateKeyToAddress, publicKeyToAddress } = require('./util/sign');
+const { assert } = require('./util');
 const rlp = require('./util/rlp');
 const format = require('./util/format');
 const cfxFormat = require('./rpc/types/formatter');
@@ -158,6 +159,7 @@ class Transaction {
     accessList,
     maxPriorityFeePerGas,
     maxFeePerGas,
+    _argNetworkIds,
   }) {
     this.type = type;
     this.from = from;
@@ -176,6 +178,9 @@ class Transaction {
     this.accessList = accessList ? new AccessList(accessList) : undefined;
     this.maxPriorityFeePerGas = maxPriorityFeePerGas;
     this.maxFeePerGas = maxFeePerGas;
+    if (Array.isArray(_argNetworkIds) && _argNetworkIds.length > 0) {
+      Reflect.defineProperty(this, '_argNetworkIds', { value: [..._argNetworkIds] });
+    }
   }
 
   /**
@@ -273,6 +278,11 @@ class Transaction {
     addressUtil.assertNetworkId(this.to, expectedChainId, '`to` address\'s networkId does not match transaction chainId');
     if (this.accessList) {
       this.accessList.assertNetworkId(expectedChainId, '`accessList` address\'s networkId does not match transaction chainId');
+    }
+    if (Array.isArray(this._argNetworkIds) && expectedChainId !== undefined && expectedChainId !== null) {
+      this._argNetworkIds.forEach(argNetId => {
+        assert(Number(argNetId) === Number(expectedChainId), 'address argument\'s networkId does not match transaction chainId');
+      });
     }
 
     let raw;

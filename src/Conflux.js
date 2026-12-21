@@ -2,7 +2,16 @@ const CONST = require('./CONST');
 const { assert } = require('./util');
 const format = require('./util/format');
 const cfxFormat = require('./rpc/types/formatter');
-const { assertAccessListNetworkId, assertTxNetworkId } = require('./rpc/txNetwork');
+const {
+  assertAccessListNetworkId,
+  assertArgNetworkIds,
+  assertTxChainId,
+  assertTxNetworkId,
+  consumeVerifiedRequestNetworkId,
+  getCheckedStatus,
+  hasTxNetworkPrefix,
+  snapshotTxOptions,
+} = require('./rpc/txNetwork');
 const providerFactory = require('./provider');
 const { assertRequestIsReady } = require('./provider/BaseProvider');
 const Wallet = require('./wallet');
@@ -138,20 +147,50 @@ class Conflux {
    */
   async request(req) {
     assertRequestIsReady(req);
+    const verifiedNetworkId = consumeVerifiedRequestNetworkId(req);
     if (req && typeof req === 'object') {
+      const isTxMethod = req.method === 'cfx_call'
+        || req.method === 'cfx_estimateGasAndCollateral'
+        || req.method === 'cfx_sendTransaction';
+      const hasTxParam = isTxMethod && Array.isArray(req.params) && Boolean(req.params[0]);
+      const hasExpected = req._expectedNetworkId !== undefined && req._expectedNetworkId !== null;
+      let networkId = (this.networkId !== undefined && this.networkId !== null) ? this.networkId : verifiedNetworkId;
+
+      const txsToCheck = [];
       if (req.txAddresses) {
-        assertTxNetworkId(req.txAddresses, this.networkId);
+        txsToCheck.push(req.txAddresses);
       }
-      if (
-        (req.method === 'cfx_call' || req.method === 'cfx_estimateGasAndCollateral')
-        && Array.isArray(req.params) && req.params[0]
-      ) {
-        assertTxNetworkId(req.params[0], this.networkId);
+      if (hasTxParam) {
+        txsToCheck.push(req.params[0]);
       }
-      if (req._expectedNetworkId !== undefined && req._expectedNetworkId !== null) {
+
+      if (networkId === undefined || networkId === null) {
+        if (hasExpected || txsToCheck.some(hasTxNetworkPrefix)) {
+          // snapshot params[0] before awaiting status so caller mutations can not bypass validation
+          if (hasTxParam) {
+            const txSnapshot = snapshotTxOptions(req.params[0]);
+            txsToCheck[txsToCheck.length - 1] = txSnapshot;
+            req = { ...req, params: [txSnapshot, ...req.params.slice(1)] };
+          }
+          const status = await getCheckedStatus(this, txsToCheck, { requireNetworkId: hasExpected });
+          networkId = status.networkId;
+        }
+      } else {
+        txsToCheck.forEach(tx => assertTxNetworkId(tx, networkId));
+      }
+
+      if (req.method === 'cfx_sendTransaction') {
+        txsToCheck.forEach(tx => {
+          if (tx && tx.chainId !== undefined && tx.chainId !== null) {
+            assertTxChainId(tx, tx.chainId);
+          }
+        });
+      }
+
+      if (hasExpected) {
         assert(
-          this.networkId !== undefined && this.networkId !== null
-            && Number(req._expectedNetworkId) === Number(this.networkId),
+          networkId !== undefined && networkId !== null
+            && Number(req._expectedNetworkId) === Number(networkId),
           'request networkId does not match current RPC\'s networkId',
         );
         const { _expectedNetworkId, ...cleanReq } = req;
@@ -195,6 +234,7 @@ class Conflux {
    */
   _formatCallTx(options, networkId = this.networkId) {
     assertAccessListNetworkId(options && options.accessList, networkId);
+    assertArgNetworkIds(options && options._argNetworkIds, networkId);
     return cfxFormat.callTxAdvance(networkId, this.useHexAddressInParameter, this.useVerboseAddress)(options);
   }
 

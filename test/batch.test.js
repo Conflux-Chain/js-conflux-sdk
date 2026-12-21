@@ -100,8 +100,9 @@ test('RPC methods request builder', async () => {
   const sendBatch = spyBatch(unconfigured, ['0x']);
   const deferredOptions = { to: targetAddress, data: '0x01', value: BigInt(1) };
   const { request, decoder } = unconfigured.cfx.call.request(deferredOptions);
-  expect(request.params[0]).toEqual(deferredOptions);
+  expect(request.params[0]).toEqual({ to: targetAddress, data: '0x01', value: '0x1' });
   expect(request.params[0]).not.toBe(deferredOptions);
+  expect(() => JSON.stringify(request)).not.toThrow();
   deferredOptions.data = '0x02';
 
   const batch = new BatchRequester(unconfigured);

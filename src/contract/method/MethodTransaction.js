@@ -5,9 +5,24 @@ const Transaction = require('../../Transaction');
  */
 
 class MethodTransaction extends Transaction {
-  constructor(options, method) {
+  constructor(options, method, argNetworkIds = []) {
     super(options);
     Reflect.defineProperty(this, 'method', { value: method }); // XXX: use defineProperty to avoid from JSON.stringify
+    if (argNetworkIds.length > 0) {
+      Reflect.defineProperty(this, '_argNetworkIds', { value: [...argNetworkIds] });
+    }
+  }
+
+  /**
+   * Merge caller transaction options while preserving non-enumerable argument network constraints.
+   * @private
+   */
+  _mergeOptions(options) {
+    const merged = { ...this, ...options };
+    if (this._argNetworkIds && this._argNetworkIds.length > 0) {
+      Reflect.defineProperty(merged, '_argNetworkIds', { value: [...this._argNetworkIds] });
+    }
+    return merged;
   }
 
   /**
@@ -22,11 +37,11 @@ class MethodTransaction extends Transaction {
    * @return {import('../../subscribe/PendingTransaction')} The PendingTransaction object.
    */
   sendTransaction(options, ...extra) {
-    return this.method.conflux.cfx.sendTransaction({ ...this, ...options }, ...extra);
+    return this.method.conflux.cfx.sendTransaction(this._mergeOptions(options), ...extra);
   }
 
   populateTransaction(options) {
-    return this.method.conflux.cfx.populateTransaction({ ...this, ...options });
+    return this.method.conflux.cfx.populateTransaction(this._mergeOptions(options));
   }
 
   /**
@@ -39,7 +54,7 @@ class MethodTransaction extends Transaction {
    * @return {Promise<import('../../rpc/types/formatter').EstimateResult>} The gas used and storage occupied for the simulated call/transaction.
    */
   async estimateGasAndCollateral(options, epochNumber) {
-    return this.method.conflux.cfx.estimateGasAndCollateral({ ...this, ...options }, epochNumber);
+    return this.method.conflux.cfx.estimateGasAndCollateral(this._mergeOptions(options), epochNumber);
   }
 
   /**
@@ -55,12 +70,12 @@ class MethodTransaction extends Transaction {
    */
   async call(options, epochNumber) {
     const networkId = this.method.conflux.networkId;
-    const hex = await this.method.conflux.cfx.call({ ...this, ...options }, epochNumber);
+    const hex = await this.method.conflux.cfx.call(this._mergeOptions(options), epochNumber);
     return this.method.decodeOutputs(hex, { networkId });
   }
 
   request(options, epochNumber) {
-    const methodMeta = this.method.conflux.cfx.call.request({ ...this, ...options }, epochNumber);
+    const methodMeta = this.method.conflux.cfx.call.request(this._mergeOptions(options), epochNumber);
     const decoder = hex => this.method.decodeOutputs(hex);
     decoder._decodeWithNetworkId = (hex, networkId) => this.method.decodeOutputs(hex, { networkId });
     methodMeta.decoder = decoder;

@@ -141,10 +141,29 @@ class Contract {
       abi = parseABIFromString(abi);
     }
     abi = lodash.cloneDeep(abi); // coder options are set on the items, don't modify the abi of the caller
+    let currentArgNetIds = null;
+    Reflect.defineProperty(this, '_collectArgNetworkIds', {
+      value: fn => {
+        const prev = currentArgNetIds;
+        const collected = new Set();
+        currentArgNetIds = collected;
+        try {
+          const value = fn();
+          return { value, networkIds: [...collected] };
+        } finally {
+          currentArgNetIds = prev;
+        }
+      },
+    });
     _feedAddressNetId(abi, conflux);
     _feedAddressInputChecks(abi, {
       _shouldCheckPrefix: () => Boolean(conflux) && conflux.networkId !== undefined && conflux.networkId !== null && !skipAddressPrefixCheck,
       _getExpectedNetworkId: () => (conflux ? conflux.networkId : undefined),
+      _onEncodedNetworkId: netId => {
+        if (currentArgNetIds) {
+          currentArgNetIds.add(netId);
+        }
+      },
     });
     _feedByteOption(abi, decodeByteToHex);
     const abiTable = lodash.groupBy(abi, 'type');

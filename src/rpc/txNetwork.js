@@ -3,6 +3,52 @@ const { assert } = require('../util');
 const format = require('../util/format');
 const { AccessList, AccessListEntry } = require('../primitives/AccessList');
 
+const verifiedRequestNetworks = new WeakMap();
+
+/**
+ * Record the networkId already verified for an internal request object,
+ * so `Conflux.request` can reuse it without issuing a duplicate `getStatus()`.
+ *
+ * @param {object} req
+ * @param {number} networkId
+ */
+function markRequestNetworkVerified(req, networkId) {
+  if (req && typeof req === 'object' && networkId !== undefined && networkId !== null) {
+    verifiedRequestNetworks.set(req, networkId);
+  }
+}
+
+/**
+ * Retrieve and consume the pre-verified networkId of an internal request object.
+ *
+ * @param {object} req
+ * @return {number|undefined}
+ */
+function consumeVerifiedRequestNetworkId(req) {
+  if (!req || typeof req !== 'object') {
+    return undefined;
+  }
+  const networkId = verifiedRequestNetworks.get(req);
+  verifiedRequestNetworks.delete(req);
+  return networkId;
+}
+
+/**
+ * Assert that any base32 address arguments encoded into contract calldata belong to the expected network.
+ *
+ * @param {number[]} argNetworkIds
+ * @param {number} [networkId]
+ * @param {string} [message]
+ */
+function assertArgNetworkIds(argNetworkIds, networkId, message = 'address argument\'s networkId does not match current RPC\'s networkId') {
+  if (!Array.isArray(argNetworkIds) || networkId === undefined || networkId === null) {
+    return;
+  }
+  argNetworkIds.forEach(argNetId => {
+    assert(Number(argNetId) === Number(networkId), message);
+  });
+}
+
 /**
  * Assert that the base32 addresses of an accessList belong to the expected network.
  *
@@ -38,12 +84,15 @@ function hasTxNetworkPrefix(tx) {
   const isPrefixed = address => Boolean(address) && hasNetworkPrefix(address.toString());
   const entries = tx.accessList instanceof AccessList ? tx.accessList.entries : tx.accessList;
 
-  return isPrefixed(tx.from) || isPrefixed(tx.to) || (Array.isArray(entries) && entries.some(entry => {
-    if (entry instanceof AccessListEntry) {
-      return entry.networkId !== undefined;
-    }
-    return isPrefixed(Array.isArray(entry) ? entry[0] : entry && entry.address);
-  }));
+  return isPrefixed(tx.from)
+    || isPrefixed(tx.to)
+    || (Array.isArray(tx._argNetworkIds) && tx._argNetworkIds.length > 0)
+    || (Array.isArray(entries) && entries.some(entry => {
+      if (entry instanceof AccessListEntry) {
+        return entry.networkId !== undefined;
+      }
+      return isPrefixed(Array.isArray(entry) ? entry[0] : entry && entry.address);
+    }));
 }
 
 /**
@@ -73,6 +122,7 @@ function assertTxNetworkId(tx, networkId) {
   assertNetworkId(tx.from, networkId, '`from` address\'s networkId does not match current RPC\'s networkId');
   assertNetworkId(tx.to, networkId, '`to` address\'s networkId does not match current RPC\'s networkId');
   assertAccessListNetworkId(tx.accessList, networkId);
+  assertArgNetworkIds(tx._argNetworkIds, networkId);
 }
 
 /**
@@ -112,6 +162,7 @@ const TX_FIELDS = [
   'v',
   'r',
   's',
+  '_argNetworkIds',
 ];
 
 /**
@@ -169,6 +220,8 @@ function snapshotTxOptions(tx) {
           return entry;
         });
       }
+    } else if (key === '_argNetworkIds') {
+      value = Array.isArray(value) ? [...value] : value;
     } else {
       value = copyAddressValue(value);
     }
@@ -191,6 +244,7 @@ function assertTxChainId(tx, chainId) {
   assertNetworkId(tx.from, expected, '`from` address\'s networkId does not match transaction chainId');
   assertNetworkId(tx.to, expected, '`to` address\'s networkId does not match transaction chainId');
   assertAccessListNetworkId(tx.accessList, expected, '`accessList` address\'s networkId does not match transaction chainId');
+  assertArgNetworkIds(tx._argNetworkIds, expected, 'address argument\'s networkId does not match transaction chainId');
 }
 
 /**
@@ -223,9 +277,12 @@ async function getCheckedStatus(conflux, txs, { requireChainId = false, requireN
 
 module.exports = {
   assertAccessListNetworkId,
+  assertArgNetworkIds,
   assertTxChainId,
   assertTxNetworkId,
+  consumeVerifiedRequestNetworkId,
   hasTxNetworkPrefix,
+  markRequestNetworkVerified,
   needsNetworkToFormat,
   getCheckedStatus,
   snapshotTxOptions,

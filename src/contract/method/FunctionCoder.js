@@ -110,7 +110,7 @@ class FunctionCoder {
    */
   decodeOutputs(hex, options) {
     const stream = new HexStream(hex);
-    if (options && 'networkId' in options) {
+    if (options && typeof options === 'object' && 'networkId' in options) {
       stream._hasNetworkId = true;
       stream._networkId = options.networkId;
     }

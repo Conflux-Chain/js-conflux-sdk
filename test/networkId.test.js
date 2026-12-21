@@ -926,16 +926,21 @@ describe('client without networkId', () => {
     const copied = { ...request };
 
     // On matching network, Conflux.request and BatchRequester strip _expectedNetworkId before transport
-    const providerReq = jest.spyOn(conflux.provider, 'request').mockResolvedValue('0x');
+    const transportReq = jest.spyOn(conflux.provider, '_request').mockResolvedValue({ result: '0x' });
     await conflux.request(request);
-    expect(providerReq).toHaveBeenCalledWith({ method: 'cfx_call', params: [{ to: HEX_ADDRESS }, undefined] });
-    expect(providerReq.mock.calls[0][0]._expectedNetworkId).toBeUndefined();
+    expect(transportReq.mock.calls[0][0]).toMatchObject({ method: 'cfx_call', params: [{ to: HEX_ADDRESS }, undefined] });
+    expect(transportReq.mock.calls[0][0]._expectedNetworkId).toBeUndefined();
 
     const sendBatch = spyBatch(conflux, ['0x']);
     const okBatch = conflux.BatchRequest();
     okBatch.add({ request: copied });
     await okBatch.execute();
     expect(sendBatch.mock.calls[0][0][0]).toEqual({ method: 'cfx_call', params: [{ to: HEX_ADDRESS }, undefined] });
+
+    // Direct provider submission rejects requests still carrying _expectedNetworkId
+    await expect(conflux.provider.request(request)).rejects.toThrow('network constraint');
+    await expect(conflux.provider.batch([request])).rejects.toThrow('network constraint');
+    await expect(conflux.provider.batch([copied])).rejects.toThrow('network constraint');
 
     // After switching to testnet, both intact and spread copies are rejected in Conflux.request and BatchRequester
     conflux.networkId = 1;
@@ -945,6 +950,128 @@ describe('client without networkId', () => {
     const badBatch = conflux.BatchRequest();
     badBatch.add({ request: copied });
     await expect(badBatch.execute()).rejects.toThrow('request networkId does not match current RPC\'s networkId');
+  });
+
+  test('Conflux.request validates cfx_sendTransaction prefixes, chainId, and unconfigured RPC networkId', async () => {
+    const conflux = new Conflux({ url: 'http://localhost:12537', networkId: 1029 });
+    const providerReq = jest.spyOn(conflux.provider, 'request').mockResolvedValue('0xhash');
+
+    await expect(conflux.request({
+      method: 'cfx_sendTransaction',
+      params: [{ from: MAINNET_ADDRESS, to: TESTNET_ADDRESS }],
+    })).rejects.toThrow('`to` address\'s networkId does not match current RPC\'s networkId');
+
+    await expect(conflux.request({
+      method: 'cfx_sendTransaction',
+      params: [{ from: MAINNET_ADDRESS, to: MAINNET_ADDRESS, chainId: 1 }],
+    })).rejects.toThrow('`from` address\'s networkId does not match transaction chainId');
+    expect(providerReq).not.toHaveBeenCalled();
+
+    // Unconfigured client resolves RPC status once for eager base32 descriptors
+    const eager = conflux.cfx.call.request({ to: MAINNET_ADDRESS }).request;
+    const unconfigured = new Conflux({ url: 'http://localhost:12537' });
+    const getStatus = jest.spyOn(unconfigured.cfx, 'getStatus').mockResolvedValue(status(1));
+    const unconfiguredProviderReq = jest.spyOn(unconfigured.provider, 'request').mockResolvedValue('0x');
+
+    await expect(unconfigured.request(eager)).rejects.toThrow('`to` address\'s networkId does not match current RPC\'s networkId');
+    expect(getStatus).toHaveBeenCalledTimes(1);
+    expect(unconfiguredProviderReq).not.toHaveBeenCalled();
+
+    // Direct cfx.call reuses resolved networkId without a second getStatus call
+    getStatus.mockClear();
+    getStatus.mockResolvedValue(status(1029));
+    await expect(unconfigured.cfx.call({ to: MAINNET_ADDRESS })).resolves.toEqual('0x');
+    expect(getStatus).toHaveBeenCalledTimes(1);
+  });
+
+  test('BatchRequester snapshots eager call/estimate params against later mutations', async () => {
+    const conflux = new Conflux({ url: 'http://localhost:12537', networkId: 1029 });
+    const account = conflux.wallet.addPrivateKey(KEY);
+    let resolveNonce;
+    const noncePromise = new Promise(resolve => { resolveNonce = resolve; });
+    jest.spyOn(conflux.advanced, 'getNextUsableNonce').mockReturnValue(noncePromise);
+    const sendBatch = spyBatch(conflux, ['0x', '0x1']);
+
+    const otherMainnet = format.address('0x1999999999999999999999999999999999999999', 1029);
+    const descriptor = conflux.cfx.call.request({ to: MAINNET_ADDRESS, data: '0x01' });
+    const batch = conflux.BatchRequest();
+    batch.add(descriptor);
+    batch.addTransaction({ ...common, nonce: undefined, from: account.address, to: MAINNET_ADDRESS, gasPrice: 1, type: 0 });
+
+    const pending = batch.execute();
+    descriptor.request.params[0].to = otherMainnet;
+    descriptor.request.params[0].data = '0x02';
+    resolveNonce(BigInt(1));
+    await pending;
+
+    expect(sendBatch.mock.calls[0][0][0].params[0]).toEqual({ to: MAINNET_ADDRESS, data: '0x01' });
+  });
+
+  test('deferred call/estimate requests expose JSON-safe normalized params and survive JSON round-trips with BigInt and Buffer', async () => {
+    const conflux = new Conflux({ url: 'http://localhost:12537' });
+    jest.spyOn(conflux.cfx, 'getStatus').mockResolvedValue(status(1029));
+    const sendBatch = spyBatch(conflux, ['0x']);
+
+    const { request, decoder } = conflux.cfx.call.request({
+      from: Buffer.from(HEX_ADDRESS.slice(2), 'hex'),
+      to: MAINNET_ADDRESS,
+      value: BigInt(10),
+      data: Buffer.from([0xab, 0xcd]),
+      accessList: [[Buffer.from(HEX_ADDRESS.slice(2), 'hex'), [Buffer.alloc(32, 1)]]],
+    });
+
+    const json = JSON.stringify(request);
+    const parsed = JSON.parse(json);
+    expect(parsed.params[0]).toEqual({
+      from: HEX_ADDRESS,
+      to: MAINNET_ADDRESS,
+      value: '0xa',
+      data: '0xabcd',
+      accessList: [{ address: HEX_ADDRESS, storageKeys: [`0x${'01'.repeat(32)}`] }],
+    });
+
+    const batch = conflux.BatchRequest();
+    batch.add({ request: parsed, decoder });
+    await batch.execute();
+    expect(sendBatch.mock.calls[0][0][0].params[0]).toEqual({
+      from: MAINNET_ADDRESS,
+      to: MAINNET_ADDRESS,
+      value: '0xa',
+      data: '0xabcd',
+      accessList: [{ address: MAINNET_ADDRESS, storageKeys: [`0x${'01'.repeat(32)}`] }],
+    });
+  });
+
+  test('contract call encoded before networkId is known validates base32 address arguments against RPC networkId', async () => {
+    const abi = [{ type: 'function', name: 'transfer', inputs: [{ name: 'to', type: 'address' }, { name: 'amount', type: 'uint256' }], outputs: [] }];
+    const conflux = new Conflux({ url: 'http://localhost:12537' });
+    jest.spyOn(conflux.cfx, 'getStatus').mockResolvedValue(status(1029));
+    const sendBatch = spyBatch(conflux, ['0x']);
+    const providerReq = jest.spyOn(conflux.provider, 'request').mockResolvedValue('0x');
+
+    const contract = conflux.Contract({ abi, address: MAINNET_ADDRESS });
+    const badTx = contract.transfer(TESTNET_ADDRESS, 1);
+    const goodTx = contract.transfer(MAINNET_ADDRESS, 1);
+
+    await expect(badTx.call()).rejects.toThrow('address argument\'s networkId does not match current RPC\'s networkId');
+    await expect(badTx.estimateGasAndCollateral()).rejects.toThrow('address argument\'s networkId does not match current RPC\'s networkId');
+    await expect(badTx.sendTransaction({ from: MAINNET_ADDRESS })).rejects.toThrow('address argument\'s networkId does not match current RPC\'s networkId');
+    expect(() => new Transaction({ ...common, gasPrice: 1, type: 0, chainId: 1029, to: badTx.to, data: badTx.data, _argNetworkIds: badTx._argNetworkIds }).sign(KEY, 1029))
+      .toThrow('address argument\'s networkId does not match transaction chainId');
+
+    const badBatch = conflux.BatchRequest();
+    badBatch.add(badTx.request());
+    await expect(badBatch.execute()).rejects.toThrow('address argument\'s networkId does not match current RPC\'s networkId');
+
+    // JSON round-trip of deferred contract call request preserves argument network check
+    const { request, decoder } = badTx.request();
+    const roundTripBatch = conflux.BatchRequest();
+    roundTripBatch.add({ request: JSON.parse(JSON.stringify(request)), decoder });
+    await expect(roundTripBatch.execute()).rejects.toThrow('address argument\'s networkId does not match current RPC\'s networkId');
+    expect(sendBatch).not.toHaveBeenCalled();
+
+    await expect(goodTx.call()).resolves.toBeUndefined();
+    expect(providerReq).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -1002,8 +1129,43 @@ test('in-flight contract call and batch decode outputs with the request networkI
   resolveBatch();
   await expect(batchPromise).resolves.toEqual([TESTNET_ADDRESS]);
 
-  // standalone decodeOutputs still uses the live networkId
-  expect(contract.f.decodeOutputs(output)).toEqual(MAINNET_ADDRESS);
+  // standalone decodeOutputs still uses the live networkId, and works as Array.prototype.map callback
+  expect([output, output].map(contract.f.decodeOutputs.bind(contract.f))).toEqual([MAINNET_ADDRESS, MAINNET_ADDRESS]);
+});
+
+test('contract address[] outputs preserve hex format while scalar address outputs match between call and batch when unconfigured', async () => {
+  const abi = [
+    { type: 'function', name: 'arr', inputs: [], outputs: [{ name: 'addrs', type: 'address[]' }] },
+    { type: 'function', name: 'scalar', inputs: [], outputs: [{ name: 'addr', type: 'address' }] },
+  ];
+  const scalarOutput = `0x${HEX_ADDRESS.slice(2).padStart(64, '0')}`;
+  const arrayOutput = `0x${'0'.repeat(62)}20${'0'.repeat(63)}1${HEX_ADDRESS.slice(2).padStart(64, '0')}`;
+
+  const configured = new Conflux({ url: 'http://localhost:12537', networkId: 1029 });
+  const cfgContract = configured.Contract({ abi, address: MAINNET_ADDRESS });
+  jest.spyOn(configured.provider, 'request').mockResolvedValue(arrayOutput);
+  spyBatch(configured, [arrayOutput]);
+
+  expect(cfgContract.arr.decodeOutputs(arrayOutput)).toEqual([HEX_ADDRESS]);
+  await expect(cfgContract.arr().call()).resolves.toEqual([HEX_ADDRESS]);
+  const cfgBatch = configured.BatchRequest();
+  cfgBatch.add(cfgContract.arr().request());
+  await expect(cfgBatch.execute()).resolves.toEqual([[HEX_ADDRESS]]);
+
+  // Unconfigured client decodes scalar address consistently (hex) in call and batch, regardless of other batch entries
+  const unconfigured = new Conflux({ url: 'http://localhost:12537', useHexAddressInParameter: true });
+  jest.spyOn(unconfigured.cfx, 'getStatus').mockResolvedValue({ chainId: 1029, networkId: 1029, latestCheckpoint: 0, latestConfirmed: 0, latestState: 0, latestFinalized: 0, epochNumber: 1, blockNumber: 1, pendingTxNumber: 0, bestHash: `0x${'0'.repeat(64)}` });
+  jest.spyOn(unconfigured.provider, 'request').mockResolvedValue(scalarOutput);
+  spyBatch(unconfigured, [scalarOutput, '0x']);
+
+  const uncfgContract = unconfigured.Contract({ abi, address: HEX_ADDRESS });
+  await expect(uncfgContract.scalar().call()).resolves.toEqual(HEX_ADDRESS);
+
+  const batch = unconfigured.BatchRequest();
+  batch.add(uncfgContract.scalar().request());
+  batch.add(unconfigured.cfx.call.request({ to: MAINNET_ADDRESS }));
+  const [scalarRes] = await batch.execute();
+  expect(scalarRes).toEqual(HEX_ADDRESS);
 });
 
 test('contract created before networkId is known', () => {

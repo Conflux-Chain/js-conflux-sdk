@@ -1,4 +1,5 @@
 const format = require('../../util/format');
+const addressUtil = require('../../util/address');
 const { validAddressPrefix } = require('../../util');
 const parser = require('../../util/parser');
 const { AccessList } = require('../../primitives/AccessList');
@@ -125,9 +126,7 @@ cfxFormat.callTx = format({
   name: 'format.callTx',
 });
 
-// configure callTx formatter with networkId and toHexAddress
-cfxFormat.callTxAdvance = function (networkId, toHexAddress = false, useVerboseAddress = false) {
-  const formatAddress = toHexAddress ? format.netHexAddress(networkId) : format.netAddress(networkId, useVerboseAddress);
+function buildCallTxFormatter(formatAddress, name) {
   const accessListEntry = format({
     address: formatAddress,
     storageKeys: [format.hex64],
@@ -155,9 +154,26 @@ cfxFormat.callTxAdvance = function (networkId, toHexAddress = false, useVerboseA
     accessList: format([accessListEntry.$or(null)]).$before(list => (list instanceof AccessList ? list.entries : list)).$or(null),
   }, {
     pick: true,
-    name: 'format.callTxAdvance',
+    name,
   });
+}
+
+// configure callTx formatter with networkId and toHexAddress
+cfxFormat.callTxAdvance = function (networkId, toHexAddress = false, useVerboseAddress = false) {
+  const formatAddress = toHexAddress ? format.netHexAddress(networkId) : format.netAddress(networkId, useVerboseAddress);
+  return buildCallTxFormatter(formatAddress, 'format.callTxAdvance');
 };
+
+const deferredAddress = format(address => {
+  const decoded = addressUtil.decodeNetworkAddress(address);
+  if (decoded) {
+    return address.toString();
+  }
+  return format.hexAddress(address);
+}, { name: 'format.deferredAddress' });
+
+// normalize non-address fields to JSON-safe RPC strings while preserving base32 address prefixes
+cfxFormat.deferredCallTx = buildCallTxFormatter(deferredAddress, 'format.deferredCallTx');
 
 // ----------------------------- parse rpc returned ---------------------------
 /**
