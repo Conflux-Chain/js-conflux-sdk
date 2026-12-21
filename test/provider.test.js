@@ -164,6 +164,7 @@ describe('WebSocketProvider malformed frames', () => {
     await new Promise(resolve => httpServer.listen(0, '127.0.0.1', resolve));
 
     const errorLogs = [];
+    const emittedErrors = [];
     const provider = new WebSocketProvider({
       url: `ws://127.0.0.1:${httpServer.address().port}`,
       timeout: 5000,
@@ -172,6 +173,7 @@ describe('WebSocketProvider malformed frames', () => {
         error: entry => errorLogs.push(entry),
       },
     });
+    provider.on('error', err => emittedErrors.push(err));
 
     try {
       const result = await provider.call('cfx_epochNumber');
@@ -188,6 +190,11 @@ describe('WebSocketProvider malformed frames', () => {
         dataLength: 69,
       });
       expect(JSON.stringify(errorLogs)).not.toContain('super-secret-password');
+      expect(emittedErrors.length).toEqual(2);
+      emittedErrors.forEach(err => {
+        expect(err).toBeInstanceOf(SyntaxError);
+        expect(err.message).toEqual('Failed to parse WebSocket JSON frame');
+      });
     } finally {
       await provider.close();
       wsServer.shutDown();
@@ -262,6 +269,27 @@ describe('WebSocketProvider malformed frames', () => {
       expect(results).toEqual(['ok:close', 'ok:error']);
       expect(onClose).not.toHaveBeenCalled();
       expect(onError).not.toHaveBeenCalled();
+    } finally {
+      await provider.close();
+      wsServer.shutDown();
+      await new Promise(resolve => httpServer.close(resolve));
+    }
+  });
+
+  test('cleans up pending entries and close listeners when requests time out', async () => {
+    const httpServer = http.createServer();
+    const wsServer = new WebSocketServer({ httpServer, autoAcceptConnections: true });
+    wsServer.on('connect', () => {
+      // Intentionally do not reply to trigger timeout
+    });
+    await new Promise(resolve => httpServer.listen(0, '127.0.0.1', resolve));
+
+    const provider = new WebSocketProvider({ url: `ws://127.0.0.1:${httpServer.address().port}`, timeout: 50 });
+
+    try {
+      await expect(provider.call('cfx_epochNumber')).rejects.toThrow('Timeout after 50 ms');
+      expect(provider._pending.size).toEqual(0);
+      expect(provider.listenerCount('close')).toEqual(0);
     } finally {
       await provider.close();
       wsServer.shutDown();

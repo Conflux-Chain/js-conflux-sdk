@@ -1,6 +1,5 @@
 const Websocket = require('websocket').w3cwebsocket;
 const BaseProvider = require('./BaseProvider');
-const { awaitTimeout } = require('../util');
 
 // Events used by the provider itself or by EventEmitter, a remote frame must not be able to trigger them
 const RESERVED_EVENTS = new Set(['message', 'error', 'close', 'newListener', 'removeListener']);
@@ -50,7 +49,7 @@ class WebSocketProvider extends BaseProvider {
           dataLength,
         });
         if (this.listenerCount('error') > 0) {
-          this.emit('error', e);
+          this.emit('error', new SyntaxError('Failed to parse WebSocket JSON frame'));
         }
         return;
       }
@@ -98,12 +97,15 @@ class WebSocketProvider extends BaseProvider {
     this.emit(subscription, result);
   }
 
-  _awaitId(id) {
+  _awaitId(id, timeout = this.timeout) {
     return new Promise((resolve, reject) => {
+      const timeoutError = new Error(`Timeout after ${timeout} ms`);
       let onClose;
       let onData;
+      let timer;
 
       const cleanup = () => {
+        clearTimeout(timer);
         const listeners = this._pending.get(id);
         if (listeners) {
           listeners.delete(onData);
@@ -123,6 +125,11 @@ class WebSocketProvider extends BaseProvider {
         cleanup();
         resolve(data);
       };
+
+      timer = setTimeout(() => {
+        cleanup();
+        reject(timeoutError);
+      }, timeout);
 
       this.once('close', onClose);
       let listeners = this._pending.get(id);
@@ -155,15 +162,13 @@ class WebSocketProvider extends BaseProvider {
   async _request(data) {
     await this._send(JSON.stringify(data));
 
-    return await awaitTimeout(this._awaitId(data.id), this.timeout) || {};
+    return await this._awaitId(data.id, this.timeout) || {};
   }
 
   async _requestBatch(dataArray) {
     await this._send(JSON.stringify(dataArray));
 
-    return Promise.all(dataArray.map(async data => {
-      return awaitTimeout(this._awaitId(data.id), this.timeout); // timeout for each request
-    }));
+    return Promise.all(dataArray.map(data => this._awaitId(data.id, this.timeout)));
   }
 
   async close() {
