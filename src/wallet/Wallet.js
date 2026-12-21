@@ -70,7 +70,7 @@ class Wallet extends Map {
     address = format.address(address, this.networkId);
 
     assert(!this.has(address), `Wallet already has account "${address}"`);
-    assert(account instanceof Account, `value not instance of Account, got ${account}`);
+    assert(account instanceof Account, `value not instance of Account, got ${typeof account}`);
     const accountAddress = format.address(account.address, this.networkId);
     assert(
       address === accountAddress,

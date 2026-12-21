@@ -156,7 +156,9 @@ class Contract {
     // method
     const methodArray = lodash.map(abiTable.function, fragment => new ContractMethod(fragment, this, conflux));
     lodash.forEach(lodash.groupBy(methodArray, 'name'), (array, name) => {
-      this[name] = array.length === 1 ? lodash.first(array) : new ContractMethodOverride(array, this, conflux);
+      if (name !== 'constructor') {
+        this[name] = array.length === 1 ? lodash.first(array) : new ContractMethodOverride(array, this, conflux);
+      }
 
       array.forEach(method => {
         this[method.type] = method;
@@ -167,7 +169,9 @@ class Contract {
     // event
     const eventArray = lodash.map(abiTable.event, fragment => new ContractEvent(fragment, this, conflux));
     lodash.forEach(lodash.groupBy(eventArray, 'name'), (array, name) => {
-      this[name] = array.length === 1 ? lodash.first(array) : new ContractEventOverride(array, this, conflux);
+      if (name !== 'constructor') {
+        this[name] = array.length === 1 ? lodash.first(array) : new ContractEventOverride(array, this, conflux);
+      }
 
       array.forEach(event => {
         this[event.type] = event;

@@ -49,6 +49,18 @@ test('set', async () => {
 
 test('set not BaseAccount', async () => {
   expect(() => conflux.wallet.set(ADDRESS, null)).toThrow('not instance of Account');
+
+  let err;
+  try {
+    conflux.wallet.set(ADDRESS, PRIVATE_KEY);
+  } catch (e) {
+    err = e;
+  }
+  expect(err).toBeDefined();
+  expect(err.message).toContain('not instance of Account');
+  expect(err.message).toContain('got string');
+  expect(err.message).not.toContain(PRIVATE_KEY);
+  expect(err.message).not.toContain(PRIVATE_KEY.slice(2, 18));
 });
 
 test('set mismatched address', async () => {

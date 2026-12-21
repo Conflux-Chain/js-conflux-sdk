@@ -63,6 +63,9 @@ function isBytes(value) {
 }
 
 function validAddressPrefix(addressBuf) {
+  if (!addressBuf || addressBuf.length === 0) {
+    return false;
+  }
   // eslint-disable-next-line no-bitwise
   const prefix = addressBuf[0] & 0xf0;
   return prefix === 0x10 || prefix === 0x80 || prefix === 0x00;

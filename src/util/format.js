@@ -51,7 +51,7 @@ function toBigInt(value) {
     throw new Error(`${value} not match "BigInt"`);
   }
 
-  value = `${value}`.replace(/^(-?\d+)(.0+)?$/, '$1'); // replace "number.000" to "number"
+  value = `${value}`.replace(/^(-?\d+)(\.0+)?$/, '$1'); // replace "number.000" to "number"
   return JSBI.BigInt(value);
 }
 
@@ -324,16 +324,22 @@ format.hexAddress = format.hex40.$before(address => {
     address = addressUtil.decodeCfxAddress(address).hexAddress;
   }
 
+  if (lodash.isString(address) && address.startsWith('0X')) {
+    address = `0x${address.slice(2)}`;
+  }
+
   if (isHexString(address) && address.length !== 2 + 40) {
     throw new Error('not match "hex40"');
   }
 
-  if (isHexString(address)
-    && address !== address.toLowerCase()
-    && address !== address.toUpperCase()
-    && address !== sign.checksumAddress(address)
-  ) {
-    throw new Error(`address "${address}" checksum error`);
+  if (isHexString(address)) {
+    const hexBody = address.slice(2);
+    if (hexBody !== hexBody.toLowerCase()
+      && hexBody !== hexBody.toUpperCase()
+      && address !== sign.checksumAddress(address)
+    ) {
+      throw new Error(`address "${address}" checksum error`);
+    }
   }
 
   return address;

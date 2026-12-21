@@ -15,3 +15,14 @@ test('cfxMappedEVMSpaceAddress', () => {
   expect(address.cfxMappedEVMSpaceAddress(MAINNET_ADDRESS)).toEqual(mappedAddress);
   expect(address.cfxMappedEVMSpaceAddress(TESTNET_ADDRESS)).toEqual(mappedAddress);
 });
+
+test('ethAddressToCfxAddress', () => {
+  expect(address.ethAddressToCfxAddress('0xab716c51381e76900ebaa7999a488511a4e1fd0a'))
+    .toEqual('0x1b716c51381e76900ebaa7999a488511a4e1fd0a');
+  expect(address.ethAddressToCfxAddress('0xAB716c51381e76900EBAA7999A488511A4E1fD0a'))
+    .toEqual('0x1b716c51381e76900ebaa7999a488511a4e1fd0a');
+
+  expect(() => address.ethAddressToCfxAddress('0x1234')).toThrow();
+  expect(() => address.ethAddressToCfxAddress('')).toThrow();
+  expect(() => address.ethAddressToCfxAddress('0xZZZ')).toThrow();
+});
