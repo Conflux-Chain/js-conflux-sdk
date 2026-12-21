@@ -297,18 +297,21 @@ describe('WebSocketProvider malformed frames', () => {
     }
   });
 
-  test('strips credentials from WebSocket URL in connection failure error message', async () => {
+  test('strips credentials, path, and query tokens from WebSocket URL in connection failure error message', async () => {
     const provider = new WebSocketProvider({
-      url: 'ws://user:secret@127.0.0.1:1',
+      url: 'ws://user:secret@127.0.0.1:1/ws/path-token?token=api-key-123',
       timeout: 5000,
     });
     provider.on('error', () => undefined);
 
     const err = await provider.call('cfx_epochNumber').catch(e => e);
     expect(err).toBeInstanceOf(Error);
-    expect(err.message).toContain('127.0.0.1:1');
+    expect(err.message).toContain('ws://127.0.0.1:1');
     expect(err.message).not.toContain('secret');
     expect(err.message).not.toContain('user');
+    expect(err.message).not.toContain('path-token');
+    expect(err.message).not.toContain('api-key-123');
+    expect(err.message).not.toContain('token=');
   });
 });
 

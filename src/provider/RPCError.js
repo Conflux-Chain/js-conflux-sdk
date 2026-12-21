@@ -41,9 +41,7 @@ function normalizeErrorObject(object) {
     return { message: DEFAULT_ERROR_MESSAGE };
   }
   const normalized = { ...object };
-  if (typeof normalized.message !== 'string') {
-    normalized.message = DEFAULT_ERROR_MESSAGE;
-  }
+  normalized.message = typeof object.message === 'string' ? object.message : DEFAULT_ERROR_MESSAGE;
   return normalized;
 }
 

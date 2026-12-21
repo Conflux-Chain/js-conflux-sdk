@@ -89,6 +89,14 @@ describe('RPCError malformed error handling', () => {
     expect(nullError).toBeInstanceOf(RPCError);
     expect(typeof nullError.message).toEqual('string');
   });
+
+  test('preserves message from native Error instances', () => {
+    const nativeError = new Error('node failure');
+    const error = new RPCError(nativeError);
+
+    expect(error).toBeInstanceOf(RPCError);
+    expect(error.message).toEqual('node failure');
+  });
 });
 
 describe('RPCError revert reason decoding', () => {

@@ -7,9 +7,10 @@ const RESERVED_EVENTS = new Set(['message', 'error', 'close', 'newListener', 're
 function sanitizeWsUrl(url) {
   try {
     const parsed = new URL(url);
-    parsed.username = '';
-    parsed.password = '';
-    return parsed.toString();
+    if (parsed.origin && parsed.origin !== 'null') {
+      return parsed.origin;
+    }
+    return parsed.host ? `${parsed.protocol}//${parsed.host}` : null;
   } catch (e) {
     return null;
   }
