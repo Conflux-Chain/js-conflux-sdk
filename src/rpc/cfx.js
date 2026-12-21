@@ -5,7 +5,7 @@ const addressUtil = require('../util/address');
 const CONST = require('../CONST');
 const { decodeCfxAddress, ADDRESS_TYPES } = require('../util/address');
 const PendingTransaction = require('../subscribe/PendingTransaction');
-const { assertTxNetworkId, hasTxNetworkPrefix } = require('./txNetwork');
+const { assertTxNetworkId, hasTxNetworkPrefix, getCheckedStatus } = require('./txNetwork');
 const Contract = require('../contract');
 const RPCTypes = require('./types/index');
 const {
@@ -482,19 +482,16 @@ class CFX extends RPCMethodFactory {
     // Values read from the RPC belong to its network, which can be different from the chainId passed in.
     // So if networkId is not configured, get it from the RPC and check the addresses before the first read.
     let statusPromise;
-    const getCheckedStatus = () => {
+    const getStatus = () => {
       if (!statusPromise) {
-        statusPromise = this.getStatus().then(status => {
-          assertTxNetworkId(addresses, status.networkId);
-          return status;
-        });
+        statusPromise = getCheckedStatus(this.conflux, [addresses]);
       }
       return statusPromise;
     };
     const needStatus = !isDefined(networkId) && hasTxNetworkPrefix(addresses);
     const readRPC = async read => {
       if (needStatus) {
-        await getCheckedStatus();
+        await getStatus();
       }
       return read();
     };
@@ -502,13 +499,14 @@ class CFX extends RPCMethodFactory {
     assertTxNetworkId(addresses, networkId);
 
     if (options.chainId === undefined) {
-      options.chainId = isDefined(networkId) ? networkId : (await getCheckedStatus()).chainId;
+      options.chainId = isDefined(networkId) ? networkId : (await getStatus()).chainId;
     }
 
-    options.from = this._formatAddress(options.from);
+    // it is set to options after the addresses are checked, otherwise the prefix is lost if options is used again
+    const formattedFrom = this._formatAddress(from);
 
     if (options.nonce === undefined) {
-      options.nonce = await readRPC(() => this.conflux.advanced.getNextUsableNonce(options.from));
+      options.nonce = await readRPC(() => this.conflux.advanced.getNextUsableNonce(formattedFrom));
     }
 
     if (options.epochHeight === undefined) {
@@ -552,7 +550,7 @@ class CFX extends RPCMethodFactory {
         gas = CONST.TRANSACTION_GAS;
         storageLimit = CONST.TRANSACTION_STORAGE_LIMIT;
       } else {
-        const { gasUsed, storageCollateralized } = await readRPC(() => this.estimateGasAndCollateral(options));
+        const { gasUsed, storageCollateralized } = await readRPC(() => this.estimateGasAndCollateral({ ...options, from: formattedFrom }));
         gas = gasUsed;
         storageLimit = storageCollateralized;
       }
@@ -599,6 +597,7 @@ class CFX extends RPCMethodFactory {
     if (needStatus && !statusPromise) { // nothing is read from the RPC, so its network is unknown
       assertTxNetworkId(addresses, options.chainId);
     }
+    options.from = formattedFrom;
 
     return options;
   }
@@ -629,6 +628,10 @@ class CFX extends RPCMethodFactory {
     if (this.conflux.wallet.has(`${options.from}`)) {
       const rawTx = await this.populateAndSignTransaction(options);
       return this.sendRawTransaction(rawTx);
+    }
+
+    if (!isDefined(this.conflux.networkId) && hasTxNetworkPrefix(options)) {
+      await getCheckedStatus(this.conflux, [options]);
     }
 
     return this.conflux.request({

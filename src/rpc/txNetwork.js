@@ -1,4 +1,5 @@
 const { assertNetworkId, hasNetworkPrefix } = require('../util/address');
+const { assert } = require('../util');
 const { AccessList, AccessListEntry } = require('../primitives/AccessList');
 
 /**
@@ -53,4 +54,21 @@ function assertTxNetworkId(tx, networkId) {
   assertAccessListNetworkId(tx.accessList, networkId);
 }
 
-module.exports = { assertAccessListNetworkId, assertTxNetworkId, hasTxNetworkPrefix };
+/**
+ * Get the status of the RPC, and assert that the base32 addresses of the transactions belong to its network.
+ * It is used when networkId is not configured.
+ *
+ * @param {import('../Conflux').Conflux} conflux
+ * @param {object[]} txs
+ * @return {Promise<object>} status
+ */
+async function getCheckedStatus(conflux, txs) {
+  const status = await conflux.cfx.getStatus();
+  txs.filter(hasTxNetworkPrefix).forEach(tx => {
+    assert(status.networkId !== undefined && status.networkId !== null, 'can not check the addresses, because the RPC does not return its networkId');
+    assertTxNetworkId(tx, status.networkId);
+  });
+  return status;
+}
+
+module.exports = { assertAccessListNetworkId, assertTxNetworkId, hasTxNetworkPrefix, getCheckedStatus };

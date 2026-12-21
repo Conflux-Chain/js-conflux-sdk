@@ -133,6 +133,61 @@ describe('client without networkId', () => {
     }
   });
 
+  const rejection = '`from` address\'s networkId does not match current RPC\'s networkId';
+  const createHexConflux = value => {
+    const conflux = new Conflux({ url: 'http://localhost:12537', useHexAddressInParameter: true });
+    jest.spyOn(conflux.cfx, 'getStatus').mockResolvedValue(value);
+    const request = jest.spyOn(conflux.provider, 'request').mockResolvedValue('0x1');
+    return { conflux, request };
+  };
+
+  test('sendTransaction signed by the node', async () => {
+    const { conflux, request } = createHexConflux(status(1029));
+    const send = address => conflux.cfx.sendTransaction({ ...common, from: address, to: address, gasPrice: 1, chainId: 1029 });
+    await expect(send(TESTNET_ADDRESS)).rejects.toThrow(rejection);
+    expect(request).not.toHaveBeenCalled();
+
+    await send(MAINNET_ADDRESS);
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(request.mock.calls[0][0].params[0].to).toEqual(HEX_ADDRESS);
+  });
+
+  test('rejected options are still checked when they are used again', async () => {
+    const { conflux, request } = createHexConflux(status(1029));
+    const options = { ...common, nonce: undefined, from: TESTNET_ADDRESS, to: HEX_ADDRESS, gasPrice: 1, type: 0, chainId: 1 };
+    await expect(conflux.cfx.populateTransaction(options)).rejects.toThrow(rejection);
+    expect(options.from).toEqual(TESTNET_ADDRESS);
+    await expect(conflux.cfx.populateTransaction(options)).rejects.toThrow(rejection);
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  test('rejects prefixed addresses if the RPC does not return its networkId', async () => {
+    const { conflux, request } = createHexConflux({ ...status(1029), networkId: undefined });
+    const options = { ...common, nonce: undefined, from: MAINNET_ADDRESS, to: MAINNET_ADDRESS, gasPrice: 1, type: 0, chainId: 1029 };
+    const batch = conflux.BatchRequest();
+    batch.addTransaction({ ...options, nonce: 1 });
+
+    const message = 'the RPC does not return its networkId';
+    await expect(conflux.cfx.populateTransaction(options)).rejects.toThrow(message);
+    await expect(conflux.cfx.sendTransaction(options)).rejects.toThrow(message);
+    await expect(batch.execute()).rejects.toThrow(message);
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  test('BatchRequester uses the chainId of the RPC to sign', async () => {
+    const conflux = new Conflux({ url: 'http://localhost:12537', networkId: 1029 });
+    const account = conflux.wallet.addPrivateKey(KEY);
+    conflux.networkId = undefined;
+    jest.spyOn(conflux.cfx, 'getStatus').mockResolvedValue(status(1029));
+    const sendBatch = jest.spyOn(conflux.provider, 'batch').mockResolvedValue(['0x1']);
+    const batch = conflux.BatchRequest();
+    batch.addTransaction({ ...common, from: account.address, to: MAINNET_ADDRESS, gasPrice: 1 });
+    await batch.execute();
+    const [{ method, params }] = sendBatch.mock.calls[0][0];
+    expect(method).toEqual('cfx_sendRawTransaction');
+    expect(Transaction.decodeRaw(params[0]).chainId).toEqual(1029);
+  });
+
   test('hex addresses do not need the networkId of the RPC', async () => {
     const conflux = new Conflux({ url: 'http://localhost:12537', useHexAddressInParameter: true });
     const getStatus = jest.spyOn(conflux.cfx, 'getStatus');

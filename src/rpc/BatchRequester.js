@@ -8,7 +8,7 @@ const {
   validateFeeFields,
   populateEip1559Fees,
 } = require('./txFee');
-const { assertTxNetworkId, hasTxNetworkPrefix } = require('./txNetwork');
+const { assertTxNetworkId, hasTxNetworkPrefix, getCheckedStatus } = require('./txNetwork');
 
 const SEND_TX_METHOD = 'cfx_sendTransaction';
 const SEND_RAW_TX_METHOD = 'cfx_sendRawTransaction';
@@ -181,12 +181,15 @@ class BatchRequester {
       return baseFeePromises.get(key);
     };
 
-    // if networkId is not configured, check the addresses with the networkId of the RPC
-    let { networkId } = this.conflux;
-    const hasPrefix = this.requests.some(req => req.method === SEND_TX_METHOD && req.params[0] && hasTxNetworkPrefix(req.params[0]));
-    if (!isDefined(networkId) && hasPrefix) {
-      const status = await this.conflux.cfx.getStatus();
-      networkId = status.networkId;
+    // if networkId is not configured, use the network of the RPC
+    const { networkId } = this.conflux;
+    let defaultChainId = networkId;
+    if (!isDefined(networkId)) {
+      const txs = this.requests.filter(req => req.method === SEND_TX_METHOD && req.params[0]).map(req => req.params[0]);
+      if (txs.some(tx => !tx.chainId || hasTxNetworkPrefix(tx))) {
+        const status = await getCheckedStatus(this.conflux, txs);
+        defaultChainId = status.chainId;
+      }
     }
 
     const txEntries = [];
@@ -204,7 +207,7 @@ class BatchRequester {
         assertTxNetworkId(draft, networkId);
 
         if (!draft.chainId) {
-          draft.chainId = this.conflux.networkId;
+          draft.chainId = defaultChainId;
         }
 
         if (!isDefined(draft.epochHeight)) {
