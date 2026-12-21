@@ -163,10 +163,17 @@ class BatchRequester {
         const missingGas = req.params[0].gas === undefined || req.params[0].gas === null;
         const missingStorageLimit = req.params[0].storageLimit === undefined || req.params[0].storageLimit === null;
         if (missingGas || missingStorageLimit) {
+          const estimateTx = { ...req.params[0] };
+          if (missingGas) {
+            delete estimateTx.gas;
+          }
+          if (missingStorageLimit) {
+            delete estimateTx.storageLimit;
+          }
           const {
             gasLimit,
             storageCollateralized,
-          } = await this.conflux.cfx.estimateGasAndCollateral(req.params[0]);
+          } = await this.conflux.cfx.estimateGasAndCollateral(estimateTx);
           if (missingGas) {
             req.params[0].gas = gasLimit;
           }
