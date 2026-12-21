@@ -11,7 +11,7 @@
 
 * **BREAKING**: Contracts created with a `networkId` now reject `address` arguments (including those nested in arrays and tuples) which are not valid Core Space addresses (`0x0`, `0x1` or `0x8` prefix).
   * Set `skipAddressPrefixCheck: true` in the `conflux.Contract()` options if the contract accepts eSpace addresses as `address` parameters, for example `crossToEvm` of the cross space bridge.
-* **BREAKING**: Base32 addresses whose network prefix does not match the current network are now rejected instead of being converted to the current network. This applies to `format.address(address, networkId)`, RPC address parameters, `from` and `to` of transactions, and `address` arguments of contracts.
+* **BREAKING**: Base32 addresses whose network prefix does not match the current network are now rejected instead of being converted to the current network. This applies to `format.address(address, networkId)`, RPC address parameters, `from`, `to` and `accessList` of transactions, and `address` arguments of contracts.
   * To convert an address to another network on purpose, format its hex value: `format.address(format.hexAddress(address), networkId)`.
 * **BREAKING**: `sign.decrypt()` (and `PrivateKeyAccount.decrypt()` / `Wallet.prototype.addKeystore()`) now rejects weak `scrypt` keystores (`n < 1024` or decoded `salt` shorter than 16 bytes) by default and rejects non-string `keystore.address` values.
   * Pass `{ allowWeakKdf: true }` to `sign.decrypt(keystore, password, { allowWeakKdf: true })`, `PrivateKeyAccount.decrypt(keystore, password, networkId, { allowWeakKdf: true })`, or `wallet.addKeystore(keystore, password, { allowWeakKdf: true })` to import legacy weak keystores.

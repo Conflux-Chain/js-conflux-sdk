@@ -15,7 +15,7 @@ class AddressCoder extends BaseCoder {
     super({ ...options, type });
     this.networkId = options.networkId;
     this._checkAddressPrefix = Boolean(options._checkAddressPrefix);
-    this._expectedNetworkId = options._expectedNetworkId;
+    this._getExpectedNetworkId = options._getExpectedNetworkId;
   }
 
   /**
@@ -23,7 +23,8 @@ class AddressCoder extends BaseCoder {
    * @return {Buffer}
    */
   encode(address) {
-    addressUtil.assertNetworkId(address, this._expectedNetworkId, 'address argument\'s networkId does not match the contract\'s networkId');
+    const expectedNetworkId = this._getExpectedNetworkId ? this._getExpectedNetworkId() : undefined;
+    addressUtil.assertNetworkId(address, expectedNetworkId, 'address argument\'s networkId does not match the contract\'s networkId');
     const addressBuf = format.hexBuffer(format.hexAddress(address));
     if (this._checkAddressPrefix) {
       assert(validAddressPrefix(addressBuf), {

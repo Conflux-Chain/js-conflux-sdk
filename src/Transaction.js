@@ -270,6 +270,9 @@ class Transaction {
    */
   encode(includeSignature) {
     addressUtil.assertNetworkId(this.to, this.chainId, '`to` address\'s networkId does not match transaction chainId');
+    if (this.accessList) {
+      this.accessList.assertNetworkId(this.chainId, '`accessList` address\'s networkId does not match transaction chainId');
+    }
 
     let raw;
     if (this.txType() === TRANSACTION_TYPE_LEGACY) { // legacy transaction

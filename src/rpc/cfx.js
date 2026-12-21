@@ -5,6 +5,7 @@ const addressUtil = require('../util/address');
 const CONST = require('../CONST');
 const { decodeCfxAddress, ADDRESS_TYPES } = require('../util/address');
 const PendingTransaction = require('../subscribe/PendingTransaction');
+const { assertTxNetworkId } = require('./txNetwork');
 const Contract = require('../contract');
 const RPCTypes = require('./types/index');
 const {
@@ -482,8 +483,8 @@ class CFX extends RPCMethodFactory {
       options.chainId = status.chainId;
     }
 
-    addressUtil.assertNetworkId(options.from, options.chainId, '`from` address\'s networkId does not match current RPC\'s networkId');
-    addressUtil.assertNetworkId(options.to, options.chainId, '`to` address\'s networkId does not match current RPC\'s networkId');
+    // nonce, epochHeight and gas are read from the RPC, so check with its networkId rather than the chainId passed in
+    assertTxNetworkId(options, isDefined(this.conflux.networkId) ? this.conflux.networkId : options.chainId);
 
     options.from = this._formatAddress(options.from);
 

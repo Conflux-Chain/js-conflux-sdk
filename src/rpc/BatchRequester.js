@@ -8,6 +8,7 @@ const {
   validateFeeFields,
   populateEip1559Fees,
 } = require('./txFee');
+const { assertTxNetworkId } = require('./txNetwork');
 
 const SEND_TX_METHOD = 'cfx_sendTransaction';
 const SEND_RAW_TX_METHOD = 'cfx_sendRawTransaction';
@@ -192,6 +193,7 @@ class BatchRequester {
       if (req.method === SEND_TX_METHOD && req.params[0]) {
         const tx = req.params[0];
         const draft = { ...tx };
+        assertTxNetworkId(draft, this.conflux.networkId);
 
         if (!draft.chainId) {
           draft.chainId = this.conflux.networkId;

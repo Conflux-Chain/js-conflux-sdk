@@ -135,6 +135,25 @@ function cfxMappedEVMSpaceAddress(address) {
 }
 
 /**
+ * Decode a base32 address and assert its network prefix matches the expected networkId.
+ *
+ * @param {string|object} address - Address or an object (Account) which can be converted to it by `toString`
+ * @param {number|string|bigint} [networkId] - Skip the check if it is `undefined` or `null`
+ * @param {string} [message]
+ * @return {object|undefined} Decode result, `undefined` if the address has no network prefix (for example a hex address)
+ */
+function decodeNetworkAddress(address, networkId, message = 'address networkId does not match expected networkId') {
+  if (!address || !hasNetworkPrefix(address.toString())) {
+    return undefined;
+  }
+  const decoded = decode(address.toString());
+  if (networkId !== undefined && networkId !== null) {
+    assert(Number(decoded.netId) === Number(networkId), message);
+  }
+  return decoded;
+}
+
+/**
  * Assert the network prefix of a base32 address matches the expected networkId.
  * Hex addresses have no network prefix, so they are not checked.
  *
@@ -142,16 +161,14 @@ function cfxMappedEVMSpaceAddress(address) {
  * @param {number|string|bigint} [networkId] - Skip the check if it is `undefined` or `null`
  * @param {string} [message]
  */
-function assertNetworkId(address, networkId, message = 'address networkId does not match expected networkId') {
-  if (address && networkId !== undefined && networkId !== null && hasNetworkPrefix(address.toString())) {
-    const { netId } = decode(address.toString());
-    assert(Number(netId) === Number(networkId), message);
-  }
+function assertNetworkId(address, networkId, message) {
+  decodeNetworkAddress(address, networkId, message);
 }
 
 module.exports = {
   encodeCfxAddress: encode,
   decodeCfxAddress: decode,
+  decodeNetworkAddress,
   assertNetworkId,
   ethChecksumAddress,
   ethAddressToCfxAddress,

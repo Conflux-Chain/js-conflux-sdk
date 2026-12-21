@@ -261,14 +261,10 @@ format.hex = format(toHex, { name: 'format.hex' });
 format.hex40 = format.hex.$validate(v => v.length === 2 + 40, 'hex40');
 
 function toAddress(address, networkId, verbose = false) {
-  // if is an (Account) object, convert it to string (address)
-  if (lodash.isObject(address) && addressUtil.hasNetworkPrefix(address.toString())) {
-    address = address.toString();
-  }
-  if (lodash.isString(address) && addressUtil.hasNetworkPrefix(address)) {
-    addressUtil.assertNetworkId(address, networkId);
-    const _decodedAddress = addressUtil.decodeCfxAddress(address);
-    address = _decodedAddress.hexAddress;
+  // an (Account) object is converted to string (address)
+  const _decodedAddress = addressUtil.decodeNetworkAddress(address, networkId);
+  if (_decodedAddress) {
+    address = Buffer.from(_decodedAddress.hexAddress);
     if (networkId === undefined || networkId === null) {
       networkId = _decodedAddress.netId;
     }
@@ -350,8 +346,8 @@ format.hexAddress = format.hex40.$before(address => {
  * create a hex address formatter which rejects base32 addresses of another network
  */
 format.netHexAddress = networkId => format.hexAddress.$before(address => {
-  addressUtil.assertNetworkId(address, networkId);
-  return address;
+  const decoded = addressUtil.decodeNetworkAddress(address, networkId);
+  return decoded ? Buffer.from(decoded.hexAddress) : address;
 });
 
 /**

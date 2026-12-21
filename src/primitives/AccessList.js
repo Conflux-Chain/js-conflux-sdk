@@ -1,9 +1,21 @@
 const format = require('../util/format');
+const addressUtil = require('../util/address');
+const { assert } = require('../util');
 
 class AccessListEntry {
   constructor(address, storageKeys = []) {
-    this.address = format.hexAddress(address);
+    const decoded = addressUtil.decodeNetworkAddress(address);
+    this.address = format.hexAddress(decoded ? Buffer.from(decoded.hexAddress) : address);
     this.storageKeys = storageKeys.map(format.hex64);
+    // The hex address has no network prefix, so keep the networkId of the original address.
+    // It is not enumerable, because it is not a part of the entry's data.
+    Object.defineProperty(this, 'networkId', { value: decoded ? decoded.netId : undefined });
+  }
+
+  assertNetworkId(networkId, message) {
+    if (this.networkId !== undefined && networkId !== undefined && networkId !== null) {
+      assert(Number(this.networkId) === Number(networkId), message);
+    }
   }
 
   // encode to buffer for RLP encoding
@@ -21,20 +33,23 @@ class AccessList {
    * @param {object[]|array[]} entries
    */
   constructor(entries = []) {
-    // initiate AccessListEntry
-    for (const i in entries) {
-      if (Object.hasOwn(entries, i)) {
-        const entry = entries[i];
-        if (Array.isArray(entry)) {
-          entries[i] = new AccessListEntry(entry[0], entry[1]);
-        } else if (typeof entry === 'object') {
-          entries[i] = new AccessListEntry(entry.address, entry.storageKeys);
-        } else {
-          throw new Error('Invalid AccessListEntry');
-        }
+    // initiate AccessListEntry, the array of the caller is not modified
+    this.entries = entries.map(entry => {
+      if (entry instanceof AccessListEntry) {
+        return entry;
       }
-    }
-    this.entries = entries;
+      if (Array.isArray(entry)) {
+        return new AccessListEntry(entry[0], entry[1]);
+      }
+      if (entry && typeof entry === 'object') {
+        return new AccessListEntry(entry.address, entry.storageKeys);
+      }
+      throw new Error('Invalid AccessListEntry');
+    });
+  }
+
+  assertNetworkId(networkId, message) {
+    this.entries.forEach(entry => entry.assertNetworkId(networkId, message));
   }
 
   encode() {

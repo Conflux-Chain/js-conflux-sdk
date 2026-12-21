@@ -140,11 +140,13 @@ class Contract {
     if (abi.length > 0 && typeof abi[0] === 'string') {
       abi = parseABIFromString(abi);
     }
+    abi = lodash.cloneDeep(abi); // coder options are set on the items, don't modify the abi of the caller
     _feedAddressNetId(abi, conflux);
     const networkId = conflux ? conflux.networkId : undefined;
     _feedAddressInputChecks(abi, {
       _checkAddressPrefix: Boolean(networkId) && !skipAddressPrefixCheck,
-      _expectedNetworkId: networkId,
+      // read when encoding, because networkId can be updated after the contract is created
+      _getExpectedNetworkId: () => (conflux ? conflux.networkId : undefined),
     });
     _feedByteOption(abi, decodeByteToHex);
     const abiTable = lodash.groupBy(abi, 'type');
@@ -212,7 +214,6 @@ function _feedAddressNetId(abi, conflux) {
 }
 
 // Mark every `address` input, including those nested in arrays and tuples.
-// The options are always overwritten, because the same abi object can be shared by several contracts.
 function _feedAddressInputChecks(abi, checks) {
   if (!abi) return;
 
