@@ -430,13 +430,16 @@ class CFX extends RPCMethodFactory {
     const tx = snapshotTxOptions(options);
     const result = { decoder };
     if (isDefined(this.conflux.networkId)) {
-      result.request = {
+      const request = {
         method,
         params: [
           this.conflux._formatCallTx(tx, this.conflux.networkId),
           epochNumber,
         ],
       };
+      // keep the original addresses, so the batch can still validate them against its execution network
+      Object.defineProperty(request, 'txAddresses', { value: tx });
+      result.request = request;
       return result;
     }
 

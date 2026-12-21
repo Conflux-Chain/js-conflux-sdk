@@ -3,6 +3,18 @@ const EventEmitter = require('events');
 const RPCError = require('./RPCError');
 const { sanitizeRpcPayload } = require('./sanitize');
 
+/**
+ * A request built by `cfx.call.request` without a configured networkId keeps its original options
+ * until `BatchRequester` resolves the RPC network and formats them, so it can not be sent directly.
+ *
+ * @param {object} request
+ */
+function assertRequestIsReady(request) {
+  if (request && request.deferredFormat) {
+    throw new Error('the request is not formatted yet, because the networkId of the RPC is unknown. Execute it with `BatchRequester`, or configure `networkId`');
+  }
+}
+
 class BaseProvider extends EventEmitter {
   /**
 
@@ -74,7 +86,9 @@ class BaseProvider extends EventEmitter {
    * > await provider.request({method: 'cfx_epochNumber'});
    * > await provider.request({method: 'cfx_getBlockByHash', params: [blockHash]});
    */
-  async request({ method, params = [] }) {
+  async request(req) {
+    assertRequestIsReady(req);
+    const { method, params = [] } = req || {};
     const startTime = Date.now();
     const data = { jsonrpc: '2.0', id: this.requestId(), method, params };
     const safeData = sanitizeRpcPayload(data);
@@ -139,6 +153,7 @@ class BaseProvider extends EventEmitter {
     if (!array.length) {
       return [];
     }
+    array.forEach(assertRequestIsReady);
 
     const startTime = Date.now();
     const dataArray = this._buildBatch(array);

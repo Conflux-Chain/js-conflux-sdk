@@ -56,7 +56,7 @@ class BatchRequester {
     // requests built by `call.request` keep their deferred formatting on the request object itself,
     // so it is not lost when the descriptor is destructured into `{ request, decoder }`
     const deferredFormat = request && request.deferredFormat;
-    txAddresses = txAddresses || (deferredFormat && deferredFormat.txAddresses);
+    txAddresses = txAddresses || (deferredFormat && deferredFormat.txAddresses) || (request && request.txAddresses);
     formatRequest = formatRequest || (deferredFormat && deferredFormat.format);
     this.requests.push(request);
     this.decoders.push(decoder);

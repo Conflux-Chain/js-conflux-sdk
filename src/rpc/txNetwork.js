@@ -56,7 +56,8 @@ function needsNetworkToFormat(conflux, tx) {
   if (conflux.useHexAddressInParameter) {
     return false;
   }
-  return Boolean(tx && (tx.from || tx.to || tx.accessList));
+  const entries = tx.accessList instanceof AccessList ? tx.accessList.entries : tx.accessList;
+  return Boolean(tx && (tx.from || tx.to || (Array.isArray(entries) ? entries.length > 0 : entries)));
 }
 
 /**
@@ -78,15 +79,26 @@ function assertTxNetworkId(tx, networkId) {
  * @param {object} tx
  * @return {object|undefined}
  */
-function copyBuffer(value) {
-  return Buffer.isBuffer(value) ? Buffer.from(value) : value;
+/**
+ * Copy a value that may be a mutable Buffer or an object whose `toString()` is an address,
+ * like an `Account`, so the snapshot does not change with the caller's object.
+ */
+function copyAddressValue(value) {
+  if (Buffer.isBuffer(value)) {
+    return Buffer.from(value);
+  }
+  if (value && typeof value === 'object' && typeof value.toString === 'function') {
+    return value.toString();
+  }
+  return value;
 }
 
 function snapshotTxOptions(tx) {
   if (!tx) {
     return undefined;
   }
-  const snapshot = {};
+  // null prototype, so an own `__proto__` key of the input can not pollute the snapshot
+  const snapshot = Object.create(null);
   Object.keys(tx).forEach(key => {
     let value = tx[key];
     if (key === 'accessList') {
@@ -94,21 +106,21 @@ function snapshotTxOptions(tx) {
       if (Array.isArray(entries)) {
         value = entries.map(entry => {
           if (entry instanceof AccessListEntry) {
-            return new AccessListEntry(entry.address, entry.storageKeys.map(copyBuffer), entry.networkId);
+            return new AccessListEntry(entry.address, entry.storageKeys.map(copyAddressValue), entry.networkId);
           }
           if (Array.isArray(entry)) {
-            return [copyBuffer(entry[0]), Array.isArray(entry[1]) ? entry[1].map(copyBuffer) : entry[1]];
+            return [copyAddressValue(entry[0]), Array.isArray(entry[1]) ? entry[1].map(copyAddressValue) : entry[1]];
           }
           if (entry && typeof entry === 'object') {
-            return { ...entry, address: copyBuffer(entry.address), storageKeys: Array.isArray(entry.storageKeys) ? entry.storageKeys.map(copyBuffer) : entry.storageKeys };
+            return { address: copyAddressValue(entry.address), storageKeys: Array.isArray(entry.storageKeys) ? entry.storageKeys.map(copyAddressValue) : entry.storageKeys };
           }
           return entry;
         });
       }
     } else {
-      value = copyBuffer(value);
+      value = copyAddressValue(value);
     }
-    snapshot[key] = value;
+    Object.defineProperty(snapshot, key, { value, enumerable: true, writable: true, configurable: true });
   });
   return snapshot;
 }
@@ -124,9 +136,6 @@ function assertTxChainId(tx, chainId) {
     return;
   }
   const expected = format.uInt(chainId);
-  if (expected === 0) {
-    return;
-  }
   assertNetworkId(tx.from, expected, '`from` address\'s networkId does not match transaction chainId');
   assertNetworkId(tx.to, expected, '`to` address\'s networkId does not match transaction chainId');
   assertAccessListNetworkId(tx.accessList, expected, '`accessList` address\'s networkId does not match transaction chainId');
