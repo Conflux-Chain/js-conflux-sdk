@@ -9,6 +9,9 @@
   * Rejects invalid `bytes0` definitions in the `BytesCoder` constructor.
   * Rejects fixed-size `bytesN` inputs whose byte length does not equal `N` instead of silently right-padding shorter inputs with zero bytes. Callers that previously relied on implicit right zero-padding must explicitly pad inputs to `N` bytes.
 
+* **BREAKING**: Contracts created with a `networkId` now reject `address` arguments (including those nested in arrays and tuples) which are not valid Core Space addresses (`0x0`, `0x1` or `0x8` prefix).
+  * Set `skipAddressPrefixCheck: true` in the `conflux.Contract()` options if the contract accepts eSpace addresses as `address` parameters, for example `crossToEvm` of the cross space bridge.
+
 ## v2.6.0
 
 * Add `RPCError.paramsErrorDetail()` to consistently retrieve invalid-parameter details from legacy `data` fields and newer `Invalid params:` or `Invalid parameters:` messages, remove double quotes from returned details, and preserve the original RPC error message.

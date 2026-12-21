@@ -13,6 +13,7 @@ class AddressCoder extends BaseCoder {
   constructor({ type, ...options }) {
     super({ ...options, type });
     this.networkId = options.networkId;
+    this._checkAddressPrefix = Boolean(options._checkAddressPrefix);
   }
 
   /**
@@ -21,9 +22,9 @@ class AddressCoder extends BaseCoder {
    */
   encode(address) {
     const addressBuf = format.hexBuffer(format.hexAddress(address));
-    if (this.networkId !== undefined && this.networkId !== null) {
+    if (this._checkAddressPrefix) {
       assert(validAddressPrefix(addressBuf), {
-        message: 'invalid Core Space address prefix',
+        message: 'invalid Core Space address prefix, set the contract option `skipAddressPrefixCheck` if an eSpace address is intended',
         expect: '0x0, 0x1, or 0x8 prefix',
         got: address,
         coder: this,
