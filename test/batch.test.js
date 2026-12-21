@@ -78,27 +78,37 @@ test('RPC methods request builder', async () => {
     decoder: format.uInt,
   });
 
-  // `call.request` keeps the original options; the addresses and values are formatted
-  // by the batch when it executes, after the RPC network has been resolved.
+  // With a configured networkId the request is formatted immediately
   const callOptions = { from: account.address, to: targetAddress, value: 1 };
   const callRequest = conflux.cfx.call.request(callOptions);
-  expect(callRequest.request).toEqual({
-    method: 'cfx_call',
-    params: [callOptions, undefined],
+  expect(callRequest).toEqual({
+    request: {
+      method: 'cfx_call',
+      params: [{
+        from: account.address,
+        to: targetAddress,
+        value: '0x1',
+      }, undefined],
+    },
   });
-  // the snapshot is independent from the caller's object
-  expect(callRequest.request.params[0]).not.toBe(callOptions);
-  // the deferred metadata is enumerable, so it survives `{ ...request, decoder }`
-  expect(Object.keys(callRequest).sort()).toEqual(['formatRequest', 'request', 'txAddresses']);
-  callOptions.value = 2;
-  expect(callRequest.request.params[0].value).toEqual(1);
 
-  const batch = new BatchRequester(conflux);
-  batch.add({ ...callRequest, decoder: format.bigUInt });
-  await batch._prepareTxCommonInfo();
-  expect(callRequest.request.params[0]).toEqual({
-    from: account.address,
+  // Without a configured networkId the addresses are formatted by the batch, after the RPC network is resolved.
+  // The deferred metadata lives on the request object, so it survives destructuring into `{ request, decoder }`.
+  const unconfigured = new Conflux({ url: 'http://localhost:12537' });
+  jest.spyOn(unconfigured.cfx, 'getStatus').mockResolvedValue({ chainId: 1, networkId: 1, latestCheckpoint: 0, latestConfirmed: 0, latestState: 0, latestFinalized: 0, epochNumber: 1, blockNumber: 1, pendingTxNumber: 0, bestHash: `0x${'0'.repeat(64)}` });
+  const sendBatch = jest.spyOn(unconfigured.provider, 'batch').mockResolvedValue(['0x']);
+  const deferredOptions = { to: targetAddress, data: '0x01', value: BigInt(1) };
+  const { request, decoder } = unconfigured.cfx.call.request(deferredOptions);
+  expect(request.params[0]).toEqual(deferredOptions);
+  expect(request.params[0]).not.toBe(deferredOptions);
+  deferredOptions.data = '0x02';
+
+  const batch = new BatchRequester(unconfigured);
+  batch.add({ request, decoder });
+  await batch.execute();
+  expect(sendBatch.mock.calls[0][0][0].params[0]).toEqual({
     to: targetAddress,
+    data: '0x01',
     value: '0x1',
   });
 });

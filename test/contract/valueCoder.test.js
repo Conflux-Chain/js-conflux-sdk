@@ -89,6 +89,11 @@ test('address', () => {
     '0x0000000000000000000000000000000000000000000000000000000000000000',
   );
 
+  // networkId 0 is a valid network, decoded addresses keep it
+  testDecode(valueCoder({ type: 'address', networkId: 0 }), 'net0:aaawgvnhveawgvnhveawgvnhveawgvnhve6t9yhenn',
+    '0xffffffffffffffffffffffff0123456789012345678901234567890123456789',
+  );
+
   // A standalone coder with a configured networkId rejects base32 addresses of other networks,
   // exactly like a coder owned by a contract
   expect(() => coder.encode(format.address('0x1123456789012345678901234567890123456789', 1029)))

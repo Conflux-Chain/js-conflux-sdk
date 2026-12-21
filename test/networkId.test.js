@@ -416,6 +416,24 @@ describe('client without networkId', () => {
     expect(call.params[0]).toEqual(estimate.params[0]);
   });
 
+  test('call.request snapshot copies nested Buffers of accessList entries', async () => {
+    const conflux = new Conflux({ url: 'http://localhost:12537' });
+    jest.spyOn(conflux.cfx, 'getStatus').mockResolvedValue(status(1029));
+    const sendBatch = jest.spyOn(conflux.provider, 'batch').mockResolvedValue(['0x']);
+    const key = Buffer.alloc(32, 1);
+    const address = Buffer.from(HEX_ADDRESS.slice(2), 'hex');
+    const options = { to: HEX_ADDRESS, accessList: [{ address, storageKeys: [key] }] };
+
+    const batch = conflux.BatchRequest();
+    batch.add(conflux.cfx.call.request(options));
+    key.fill(2);
+    address.fill(3);
+
+    await batch.execute();
+    const { accessList } = sendBatch.mock.calls[0][0][0].params[0];
+    expect(accessList[0]).toEqual({ address: MAINNET_ADDRESS, storageKeys: [`0x${'01'.repeat(32)}`] });
+  });
+
   test('populateTransaction resolves the RPC network before formatting a hex sender for a nonce read', async () => {
     const conflux = new Conflux({ url: 'http://localhost:12537' });
     const getStatus = jest.spyOn(conflux.cfx, 'getStatus').mockResolvedValue(status(1029));

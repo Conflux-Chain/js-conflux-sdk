@@ -5,7 +5,7 @@ const addressUtil = require('../util/address');
 const CONST = require('../CONST');
 const { decodeCfxAddress, ADDRESS_TYPES } = require('../util/address');
 const PendingTransaction = require('../subscribe/PendingTransaction');
-const { assertTxChainId, assertTxNetworkId, hasTxNetworkPrefix, getCheckedStatus, snapshotTxOptions } = require('./txNetwork');
+const { assertTxChainId, assertTxNetworkId, hasTxNetworkPrefix, needsNetworkToFormat, getCheckedStatus, snapshotTxOptions } = require('./txNetwork');
 const Contract = require('../contract');
 const RPCTypes = require('./types/index');
 const {
@@ -428,26 +428,39 @@ class CFX extends RPCMethodFactory {
   _deferredCallRequest(method, options, epochNumber, decoder) {
     // an independent snapshot, so caller's mutations after building can not change the request
     const tx = snapshotTxOptions(options);
-    const result = {
-      request: {
+    const result = { decoder };
+    if (isDefined(this.conflux.networkId)) {
+      result.request = {
         method,
         params: [
-          tx,
+          this.conflux._formatCallTx(tx, this.conflux.networkId),
           epochNumber,
         ],
-      },
-      // the addresses can only be formatted after the batch has resolved and checked the RPC network
-      formatRequest: networkId => {
-        result.request.params[0] = this.conflux._formatCallTx(tx, networkId);
-      },
+      };
+      return result;
+    }
+
+    // The RPC network is unknown, so the addresses can only be formatted after the batch has resolved it.
+    // The metadata is kept on the request itself (non-enumerable), so it survives destructuring
+    // `{ request, decoder }` as well as spreading the descriptor.
+    const request = {
+      method,
+      params: [
+        tx,
+        epochNumber,
+      ],
     };
-    if (tx) {
-      // enumerable, so it survives `{ ...conflux.cfx.call.request(options), decoder }`
-      result.txAddresses = tx;
-    }
-    if (decoder) {
-      result.decoder = decoder;
-    }
+    Object.defineProperty(request, 'deferredFormat', {
+      value: {
+        txAddresses: tx,
+        format: networkId => {
+          request.params[0] = this.conflux._formatCallTx(tx, networkId);
+        },
+      },
+    });
+    result.request = request;
+    result.txAddresses = tx;
+    result.formatRequest = request.deferredFormat.format;
     return result;
   }
 
@@ -519,10 +532,9 @@ class CFX extends RPCMethodFactory {
     };
     // The RPC network is needed when there are prefixed addresses to validate,
     // or when a read has to format a hex `from` into a base32 address for the RPC.
-    const needStatus = !isDefined(networkId) && hasTxNetworkPrefix(addresses);
-    const needStatusForRead = !isDefined(networkId) && !this.conflux.useHexAddressInParameter;
+    const needStatus = !isDefined(networkId) && (hasTxNetworkPrefix(addresses) || needsNetworkToFormat(this.conflux, addresses));
     const readRPC = async read => {
-      if (needStatus || needStatusForRead) {
+      if (needStatus) {
         await getStatus();
       }
       return read();
@@ -686,7 +698,7 @@ class CFX extends RPCMethodFactory {
     }
 
     let { networkId } = this.conflux;
-    if (options && !isDefined(networkId) && hasTxNetworkPrefix(options)) {
+    if (options && !isDefined(networkId) && (hasTxNetworkPrefix(options) || needsNetworkToFormat(this.conflux, options))) {
       const status = await getCheckedStatus(this.conflux, [options]);
       networkId = status.networkId;
     }
@@ -737,7 +749,7 @@ class CFX extends RPCMethodFactory {
       let { networkId } = this.conflux;
       if (options) {
         addressUtil.assertNetworkId(options.to, networkId, '`to` address\'s networkId does not match current RPC\'s networkId');
-        if (!isDefined(networkId) && hasTxNetworkPrefix(options)) {
+        if (!isDefined(networkId) && (hasTxNetworkPrefix(options) || needsNetworkToFormat(this.conflux, options))) {
           const status = await getCheckedStatus(this.conflux, [options]);
           networkId = status.networkId;
         }
@@ -768,7 +780,7 @@ class CFX extends RPCMethodFactory {
   async _estimateGasAndCollateral(options, epochNumber, resolvedNetworkId) {
     try {
       let networkId = isDefined(this.conflux.networkId) ? this.conflux.networkId : resolvedNetworkId;
-      if (options && hasTxNetworkPrefix(options)) {
+      if (options && (hasTxNetworkPrefix(options) || needsNetworkToFormat(this.conflux, options))) {
         if (isDefined(networkId)) {
           if (!isDefined(this.conflux.networkId)) {
             assertTxNetworkId(options, networkId);

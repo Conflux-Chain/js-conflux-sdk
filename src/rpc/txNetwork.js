@@ -44,6 +44,22 @@ function hasTxNetworkPrefix(tx) {
 }
 
 /**
+ * Whether the RPC network has to be known before this transaction can be sent to the RPC.
+ * With base32 parameters every address is formatted into base32, which needs the network,
+ * even when there is no prefix to validate.
+ *
+ * @param {import('../Conflux').Conflux} conflux
+ * @param {object} tx
+ * @return {boolean}
+ */
+function needsNetworkToFormat(conflux, tx) {
+  if (conflux.useHexAddressInParameter) {
+    return false;
+  }
+  return Boolean(tx && (tx.from || tx.to || tx.accessList));
+}
+
+/**
  * Assert that the base32 addresses of a transaction belong to the network of the RPC.
  *
  * @param {object} tx
@@ -62,6 +78,10 @@ function assertTxNetworkId(tx, networkId) {
  * @param {object} tx
  * @return {object|undefined}
  */
+function copyBuffer(value) {
+  return Buffer.isBuffer(value) ? Buffer.from(value) : value;
+}
+
 function snapshotTxOptions(tx) {
   if (!tx) {
     return undefined;
@@ -74,16 +94,19 @@ function snapshotTxOptions(tx) {
       if (Array.isArray(entries)) {
         value = entries.map(entry => {
           if (entry instanceof AccessListEntry) {
-            return new AccessListEntry(entry.address, [...entry.storageKeys], entry.networkId);
+            return new AccessListEntry(entry.address, entry.storageKeys.map(copyBuffer), entry.networkId);
           }
           if (Array.isArray(entry)) {
-            return [entry[0], Array.isArray(entry[1]) ? [...entry[1]] : entry[1]];
+            return [copyBuffer(entry[0]), Array.isArray(entry[1]) ? entry[1].map(copyBuffer) : entry[1]];
           }
-          return entry ? { ...entry, storageKeys: Array.isArray(entry.storageKeys) ? [...entry.storageKeys] : entry.storageKeys } : entry;
+          if (entry && typeof entry === 'object') {
+            return { ...entry, address: copyBuffer(entry.address), storageKeys: Array.isArray(entry.storageKeys) ? entry.storageKeys.map(copyBuffer) : entry.storageKeys };
+          }
+          return entry;
         });
       }
-    } else if (Buffer.isBuffer(value)) {
-      value = Buffer.from(value);
+    } else {
+      value = copyBuffer(value);
     }
     snapshot[key] = value;
   });
@@ -131,6 +154,7 @@ module.exports = {
   assertTxChainId,
   assertTxNetworkId,
   hasTxNetworkPrefix,
+  needsNetworkToFormat,
   getCheckedStatus,
   snapshotTxOptions,
 };

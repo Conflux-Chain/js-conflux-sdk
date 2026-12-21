@@ -9,7 +9,7 @@ const {
   validateFeeFields,
   populateEip1559Fees,
 } = require('./txFee');
-const { assertTxChainId, assertTxNetworkId, hasTxNetworkPrefix, getCheckedStatus } = require('./txNetwork');
+const { assertTxChainId, assertTxNetworkId, hasTxNetworkPrefix, needsNetworkToFormat, getCheckedStatus } = require('./txNetwork');
 
 const SEND_TX_METHOD = 'cfx_sendTransaction';
 const SEND_RAW_TX_METHOD = 'cfx_sendRawTransaction';
@@ -53,6 +53,11 @@ class BatchRequester {
    * batchRequester.add(conflux.cfx.getBalance.request('cfxtest:aasm4c231py7j34fghntcfkdt2nm9xv1tu6jd3r1s7'));
    */
   add({ request, decoder = any => any, txAddresses, formatRequest }) {
+    // requests built by `call.request` keep their deferred formatting on the request object itself,
+    // so it is not lost when the descriptor is destructured into `{ request, decoder }`
+    const deferredFormat = request && request.deferredFormat;
+    txAddresses = txAddresses || (deferredFormat && deferredFormat.txAddresses);
+    formatRequest = formatRequest || (deferredFormat && deferredFormat.format);
     this.requests.push(request);
     this.decoders.push(decoder);
     this.txAddressChecks.push(txAddresses);
@@ -213,8 +218,8 @@ class BatchRequester {
         txObjectsToCheck.push(req.params[0]);
       }
     }
-    // the RPC needs the network to format hex addresses into base32, for the nonce lookup and for node-signed sends
-    const needsNetworkForFormatting = !this.conflux.useHexAddressInParameter && sendTxs.length > 0;
+    // the RPC needs the network to format hex addresses into base32, for sends and for deferred call/estimate requests
+    const needsNetworkForFormatting = txObjectsToCheck.some(tx => needsNetworkToFormat(this.conflux, tx));
     if (!isDefined(networkId)) {
       if (sendTxs.some(tx => !isDefined(tx.chainId)) || txObjectsToCheck.some(hasTxNetworkPrefix) || needsNetworkForFormatting) {
         const status = await getCheckedStatus(this.conflux, txObjectsToCheck);
