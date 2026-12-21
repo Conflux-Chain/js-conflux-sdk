@@ -64,10 +64,6 @@ function encodeLength(length, offset) {
  * @return {Buffer}
  */
 function encodeBuffer(buffer) {
-  if (buffer.length === 1 && buffer[0] === 0) {
-    buffer = Buffer.from('');
-  }
-
   return buffer.length === 1 && buffer[0] < BUFFER_OFFSET
     ? buffer
     : concat(encodeLength(buffer.length, BUFFER_OFFSET), buffer);
