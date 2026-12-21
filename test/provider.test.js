@@ -149,6 +149,7 @@ describe('WebSocketProvider malformed frames', () => {
         const req = JSON.parse(message.utf8Data);
         // Send malformed frames before the real JSON-RPC response
         connection.sendUTF('not json');
+        connection.sendUTF('x'.repeat(1024));
         connection.sendUTF('null');
         connection.sendUTF(JSON.stringify({
           jsonrpc: '2.0',
@@ -173,7 +174,12 @@ describe('WebSocketProvider malformed frames', () => {
     try {
       const result = await provider.call('cfx_epochNumber');
       expect(result).toEqual('0x2a');
-      expect(errorLogs.length).toEqual(1);
+      expect(errorLogs.length).toEqual(2);
+      expect(errorLogs[0].data).toEqual('not json');
+      expect(errorLogs[0].dataLength).toEqual(8);
+      expect(errorLogs[1].dataLength).toEqual(1024);
+      expect(errorLogs[1].data.length).toEqual(259);
+      expect(errorLogs[1].data.endsWith('...')).toEqual(true);
     } finally {
       await provider.close();
       wsServer.shutDown();

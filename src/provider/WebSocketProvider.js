@@ -4,6 +4,7 @@ const { awaitTimeout } = require('../util');
 
 // Events used by the provider itself or by EventEmitter, a remote frame must not be able to trigger them
 const RESERVED_EVENTS = new Set(['message', 'error', 'close', 'newListener', 'removeListener']);
+const MAX_ERROR_LOG_DATA_LENGTH = 256;
 
 /**
  * Websocket protocol json rpc provider.
@@ -35,7 +36,18 @@ class WebSocketProvider extends BaseProvider {
       try {
         data = JSON.parse(json);
       } catch (e) {
-        this.logger.error({ error: e, data: json });
+        let dataPreview;
+        let dataLength;
+        if (typeof json === 'string') {
+          dataLength = json.length;
+          dataPreview = json.length > MAX_ERROR_LOG_DATA_LENGTH
+            ? `${json.slice(0, MAX_ERROR_LOG_DATA_LENGTH)}...`
+            : json;
+        } else if (json && typeof json.byteLength === 'number') {
+          dataLength = json.byteLength;
+          dataPreview = `[Binary frame: ${json.byteLength} bytes]`;
+        }
+        this.logger.error({ error: e, data: dataPreview, dataLength });
         if (this.listenerCount('error') > 0) {
           this.emit('error', e);
         }
