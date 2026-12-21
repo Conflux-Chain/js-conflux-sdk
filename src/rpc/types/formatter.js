@@ -126,22 +126,26 @@ cfxFormat.callTx = format({
 
 // configure callTx formatter with networkId and toHexAddress
 cfxFormat.callTxAdvance = function (networkId, toHexAddress = false, useVerboseAddress = false) {
-  const fromatAddress = toHexAddress ? format.hexAddress : format.netAddress(networkId, useVerboseAddress);
+  const formatAddress = toHexAddress ? format.hexAddress : format.netAddress(networkId, useVerboseAddress);
+  const accessListEntry = format({
+    address: formatAddress,
+    storageKeys: [format.hex64],
+  });
   return format({
     type: format.bigUIntHex.$or(null),
-    from: fromatAddress,
+    from: formatAddress,
     nonce: format.bigUIntHex,
     gasPrice: format.bigUIntHex.$or(null),
     maxPriorityFeePerGas: format.bigUIntHex.$or(null),
     maxFeePerGas: format.bigUIntHex.$or(null),
     gas: format.bigUIntHex,
-    to: fromatAddress.$or(null),
+    to: formatAddress.$or(null),
     value: format.bigUIntHex,
     storageLimit: format.bigUIntHex,
     epochHeight: format.bigUIntHex,
     chainId: format.bigUIntHex,
     data: format.hex,
-    accessList: format([cfxFormat.AccessListEntry.$or(null)]).$or(null),
+    accessList: format([accessListEntry.$or(null)]).$or(null),
   }, {
     pick: true,
     name: 'format.callTxAdvance',

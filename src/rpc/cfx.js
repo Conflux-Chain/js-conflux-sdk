@@ -8,6 +8,12 @@ const { decodeCfxAddress, ADDRESS_TYPES } = require('../util/address');
 const PendingTransaction = require('../subscribe/PendingTransaction');
 const Contract = require('../contract');
 const RPCTypes = require('./types/index');
+const {
+  isDefined,
+  normalizeTxType,
+  validateFeeFields,
+  populateEip1559Fees,
+} = require('./txFee');
 
 /**
  * @typedef { import('../Transaction').TransactionMeta } TransactionMeta
@@ -487,21 +493,32 @@ class CFX extends RPCMethodFactory {
       options.epochHeight = await this.epochNumber();
     }
 
-    const hasGasPrice = options.gasPrice !== undefined && options.gasPrice !== null;
-    const hasMaxFee = options.maxFeePerGas !== undefined && options.maxFeePerGas !== null;
-    const hasMaxPriority = options.maxPriorityFeePerGas !== undefined && options.maxPriorityFeePerGas !== null;
-    if (hasGasPrice && (hasMaxFee || hasMaxPriority)) {
-      throw new Error('`gasPrice` should not be set with `maxFeePerGas` or `maxPriorityFeePerGas`');
-    }
+    normalizeTxType(options);
+    const { hasMaxFee, hasMaxPriority } = validateFeeFields(options);
 
     // auto detect transaction type
     let baseFeePerGas;
-    if (options.type === undefined) {
-      const block = await this.getBlockByEpochNumber(options.epochHeight, false);
-      baseFeePerGas = block.baseFeePerGas;
+    let hasFetchedBaseFee = false;
+    const getBaseFeePerGas = async () => {
+      if (!hasFetchedBaseFee) {
+        const block = await this.getBlockByEpochNumber(options.epochHeight, false);
+        if (!block) {
+          throw new Error(`Block not found for epoch ${options.epochHeight}`);
+        }
+        baseFeePerGas = block.baseFeePerGas;
+        hasFetchedBaseFee = true;
+      }
+      return baseFeePerGas;
+    };
 
-      const pre1559Type = options.accessList ? CONST.TRANSACTION_TYPE_EIP2930 : CONST.TRANSACTION_TYPE_LEGACY;
-      options.type = baseFeePerGas ? CONST.TRANSACTION_TYPE_EIP1559 : pre1559Type;
+    if (!isDefined(options.type)) {
+      if (hasMaxFee || hasMaxPriority) {
+        options.type = CONST.TRANSACTION_TYPE_EIP1559;
+      } else {
+        const detectedBaseFee = await getBaseFeePerGas();
+        const pre1559Type = options.accessList ? CONST.TRANSACTION_TYPE_EIP2930 : CONST.TRANSACTION_TYPE_LEGACY;
+        options.type = isDefined(detectedBaseFee) ? CONST.TRANSACTION_TYPE_EIP1559 : pre1559Type;
+      }
     }
 
     if (options.gas === undefined || options.storageLimit === undefined) {
@@ -529,7 +546,7 @@ class CFX extends RPCMethodFactory {
 
     // auto fill gasPrice
     if (options.type === CONST.TRANSACTION_TYPE_LEGACY || options.type === CONST.TRANSACTION_TYPE_EIP2930) {
-      if (options.gasPrice === undefined) {
+      if (!isDefined(options.gasPrice)) {
         if (defaultGasPrice === undefined) {
           const gasPrice = await this.gasPrice();
           options.gasPrice = Number(gasPrice) === 0 ? CONST.MIN_GAS_PRICE : gasPrice;
@@ -537,38 +554,24 @@ class CFX extends RPCMethodFactory {
           options.gasPrice = defaultGasPrice;
         }
       }
-      options.maxFeePerGas = undefined;
-      options.maxPriorityFeePerGas = undefined;
+      delete options.maxFeePerGas;
+      delete options.maxPriorityFeePerGas;
     }
     // auto fill maxPriorityFeePerGas and maxFeePerGas
     if (options.type === CONST.TRANSACTION_TYPE_EIP1559) {
-      if (options.gasPrice !== undefined && options.gasPrice !== null) {
+      if (isDefined(options.gasPrice)) {
         const fee = format.bigUInt(options.gasPrice);
         options.maxFeePerGas = fee;
         options.maxPriorityFeePerGas = fee;
-        options.gasPrice = undefined;
+        delete options.gasPrice;
+      } else if (options.gasPrice === null) {
+        delete options.gasPrice;
       }
 
-      if (options.maxPriorityFeePerGas === undefined || options.maxPriorityFeePerGas === null) {
-        options.maxPriorityFeePerGas = format.bigUInt(await this.maxPriorityFeePerGas());
-      } else {
-        options.maxPriorityFeePerGas = format.bigUInt(options.maxPriorityFeePerGas);
-      }
-
-      if (options.maxFeePerGas === undefined || options.maxFeePerGas === null) {
-        if (baseFeePerGas === undefined || baseFeePerGas === null) {
-          const block = await this.getBlockByEpochNumber(options.epochHeight, false);
-          baseFeePerGas = block.baseFeePerGas;
-        }
-
-        options.maxFeePerGas = options.maxPriorityFeePerGas + format.bigUInt(baseFeePerGas) * BigInt(2);
-      } else {
-        options.maxFeePerGas = format.bigUInt(options.maxFeePerGas);
-      }
-
-      if (options.maxFeePerGas < options.maxPriorityFeePerGas) {
-        throw new Error('`maxFeePerGas` should not be less than `maxPriorityFeePerGas`');
-      }
+      await populateEip1559Fees(options, {
+        getMaxPriorityFeePerGas: () => this.maxPriorityFeePerGas(),
+        getBaseFeePerGas,
+      });
     }
 
     return options;
