@@ -296,6 +296,20 @@ describe('WebSocketProvider malformed frames', () => {
       await new Promise(resolve => httpServer.close(resolve));
     }
   });
+
+  test('strips credentials from WebSocket URL in connection failure error message', async () => {
+    const provider = new WebSocketProvider({
+      url: 'ws://user:secret@127.0.0.1:1',
+      timeout: 5000,
+    });
+    provider.on('error', () => undefined);
+
+    const err = await provider.call('cfx_epochNumber').catch(e => e);
+    expect(err).toBeInstanceOf(Error);
+    expect(err.message).toContain('127.0.0.1:1');
+    expect(err.message).not.toContain('secret');
+    expect(err.message).not.toContain('user');
+  });
 });
 
 describe('BaseProvider password redaction and batch id matching', () => {

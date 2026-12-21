@@ -4,6 +4,17 @@ const BaseProvider = require('./BaseProvider');
 // Events used by the provider itself or by EventEmitter, a remote frame must not be able to trigger them
 const RESERVED_EVENTS = new Set(['message', 'error', 'close', 'newListener', 'removeListener']);
 
+function sanitizeWsUrl(url) {
+  try {
+    const parsed = new URL(url);
+    parsed.username = '';
+    parsed.password = '';
+    return parsed.toString();
+  } catch (e) {
+    return null;
+  }
+}
+
 /**
  * Websocket protocol json rpc provider.
  */
@@ -67,7 +78,8 @@ class WebSocketProvider extends BaseProvider {
       client.onopen = () => resolve(client);
       client.onerror = e => {
         this.emit('error', e);
-        reject(new Error(`connect to "${url}" failed`));
+        const safeUrl = sanitizeWsUrl(url);
+        reject(new Error(safeUrl ? `connect to "${safeUrl}" failed` : 'connect failed'));
       };
       client.onmessage = ({ data }) => this.emit('message', data);
       client.onclose = ({ code, reason }) => this.emit('close', code, reason);

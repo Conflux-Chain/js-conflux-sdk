@@ -7,8 +7,18 @@ class ErrorCoder extends FunctionCoder {
 
   decodeError(error) {
     try {
-      const { message } = this.decodeData(error.data);
-      return new Error(message);
+      const hex = typeof error.data === 'string' && error.data.length >= this.signature.length
+        ? `${error.data.slice(0, this.signature.length).toLowerCase()}${error.data.slice(this.signature.length)}`
+        : error.data;
+      const { message } = this.decodeData(hex);
+      const decoded = new Error(message);
+      if (error.code !== undefined) {
+        decoded.code = error.code;
+      }
+      if (error.data !== undefined) {
+        decoded.data = error.data;
+      }
+      return decoded;
     } catch (e) {
       return error;
     }
