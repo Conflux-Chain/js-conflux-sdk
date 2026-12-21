@@ -180,4 +180,43 @@ describe('WebSocketProvider malformed frames', () => {
       await new Promise(resolve => httpServer.close(resolve));
     }
   });
+
+  test.each([
+    '{"params":null}',
+    '[{"params":null},null,1]',
+    '{"id":"error"}',
+    '{"id":["error"]}',
+    '{"id":"message"}',
+    '{"id":"close"}',
+    '{"params":{"subscription":"error","result":"boom"}}',
+    '{"params":{"subscription":"close","result":1000}}',
+  ])('frame %s neither crashes nor triggers internal events', async frame => {
+    const httpServer = http.createServer();
+    const wsServer = new WebSocketServer({ httpServer, autoAcceptConnections: true });
+    wsServer.on('connect', connection => {
+      connection.on('message', message => {
+        const { id } = JSON.parse(message.utf8Data);
+        connection.sendUTF(frame);
+        connection.sendUTF(JSON.stringify({ params: { subscription: '0x1', result: 'event' } }));
+        connection.sendUTF(JSON.stringify({ jsonrpc: '2.0', id, result: '0x2a' }));
+      });
+    });
+    await new Promise(resolve => httpServer.listen(0, '127.0.0.1', resolve));
+
+    const provider = new WebSocketProvider({ url: `ws://127.0.0.1:${httpServer.address().port}`, timeout: 5000 });
+    const onClose = jest.fn();
+    const onSubscription = jest.fn();
+    provider.on('close', onClose);
+    provider.on('0x1', onSubscription);
+
+    try {
+      expect(await provider.call('cfx_epochNumber')).toEqual('0x2a');
+      expect(onSubscription).toHaveBeenCalledWith('event');
+      expect(onClose).not.toHaveBeenCalled();
+    } finally {
+      await provider.close();
+      wsServer.shutDown();
+      await new Promise(resolve => httpServer.close(resolve));
+    }
+  });
 });

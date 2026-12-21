@@ -2,6 +2,9 @@ const Websocket = require('websocket').w3cwebsocket;
 const BaseProvider = require('./BaseProvider');
 const { awaitTimeout } = require('../util');
 
+// Events used by the provider itself or by EventEmitter, a remote frame must not be able to trigger them
+const RESERVED_EVENTS = new Set(['message', 'error', 'close', 'newListener', 'removeListener']);
+
 /**
  * Websocket protocol json rpc provider.
  */
@@ -63,12 +66,13 @@ class WebSocketProvider extends BaseProvider {
     if (!data || typeof data !== 'object') {
       return;
     }
-    const { id, params: { subscription, result } = {} } = data;
-    if (id) {
-      this.emit(id, data);
-    } else if (subscription) {
-      this.emit(subscription, result);
+    const { id, params } = data;
+    const { subscription, result } = params || {};
+    const event = id || subscription;
+    if (!event || RESERVED_EVENTS.has(String(event))) {
+      return;
     }
+    this.emit(event, id ? data : result);
   }
 
   _awaitId(id) {
