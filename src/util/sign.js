@@ -166,6 +166,26 @@ function ecdsaSign(hash, privateKey) {
   };
 }
 
+const SECP256K1_HALF_N = Buffer.from(
+  '7fffffffffffffffffffffffffffffff5d576e7357a4501ddfe92f46681b20a0',
+  'hex',
+);
+
+function padScalar32(buf, name) {
+  if (!Buffer.isBuffer(buf)) {
+    throw new Error(`Invalid signature ${name}: expected Buffer`);
+  }
+  if (buf.length > 32) {
+    throw new Error(`Invalid signature ${name} length ${buf.length}: expected at most 32 bytes`);
+  }
+  if (buf.length === 32) {
+    return buf;
+  }
+  const padded = Buffer.alloc(32, 0);
+  buf.copy(padded, 32 - buf.length);
+  return padded;
+}
+
 /**
  * Recover ecdsa
  *
@@ -185,7 +205,15 @@ function ecdsaSign(hash, privateKey) {
  <Buffer 0d b9 e0 02 85 67 52 28 8b ef 47 60 fa 67 94 ec 83 a8 53 b9>
  */
 function ecdsaRecover(hash, { r, s, v }) {
-  const senderPublic = secp256k1.recover(hash, Buffer.concat([r, s]), v);
+  if (v !== 0 && v !== 1) {
+    throw new Error(`Invalid recovery id ${v}: expected 0 or 1`);
+  }
+  const rBuf = padScalar32(r, 'r');
+  const sBuf = padScalar32(s, 's');
+  if (Buffer.compare(sBuf, SECP256K1_HALF_N) > 0) {
+    throw new Error('Invalid signature s: high-s value is not allowed');
+  }
+  const senderPublic = secp256k1.recover(hash, Buffer.concat([rBuf, sBuf]), v);
   return secp256k1.publicKeyConvert(senderPublic, false).slice(1);
 }
 

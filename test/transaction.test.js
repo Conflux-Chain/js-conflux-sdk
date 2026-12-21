@@ -203,3 +203,66 @@ test('sign requires chainId', () => {
   expect(new Transaction({ ...metaWithoutChainId, chainId: 0 }).sign(KEY, networkId).r).toBeDefined();
   expect(new Transaction({ ...metaWithoutChainId, chainId }).sign(KEY, networkId).serialize()).toEqual(rawTx);
 });
+
+test('Transaction.decodeRaw handles leading-zero r/s and round-trips identically', () => {
+  // Includes nonces that produce 31-byte RLP-encoded r (323) and s (79, 193, 250) with KEY
+  const nonces = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 79, 193, 250, 323];
+  let shortRCount = 0;
+  let shortSCount = 0;
+
+  for (const nonce of nonces) {
+    const tx = new Transaction({ ...txMeta, nonce });
+    tx.sign(KEY, networkId);
+    if (tx.r.startsWith('0x00')) {
+      shortRCount += 1;
+    }
+    if (tx.s.startsWith('0x00')) {
+      shortSCount += 1;
+    }
+
+    const raw = tx.serialize();
+    const decoded = Transaction.decodeRaw(raw);
+    expect(decoded.from).toEqual(ADDRESS);
+    expect(decoded.serialize()).toEqual(raw);
+  }
+
+  expect(shortRCount).toBeGreaterThan(0);
+  expect(shortSCount).toBeGreaterThan(0);
+});
+
+test('Transaction.decodeRaw rejects malformed r/s lengths, high-s, and invalid v', () => {
+  const SECP256K1_N = BigInt('0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141');
+  const tx = new Transaction(txMeta);
+  tx.sign(KEY, networkId);
+
+  // High-s signature
+  const sVal = BigInt(tx.s);
+  const highS = `0x${(SECP256K1_N - sVal).toString(16).padStart(64, '0')}`;
+  const highSTx = new Transaction({
+    ...txMeta,
+    r: tx.r,
+    s: highS,
+    v: tx.v === 0 ? 1 : 0,
+  });
+  expect(() => Transaction.decodeRaw(highSTx.serialize())).toThrow();
+
+  // Malformed 31-byte r + 33-byte s
+  const rBuf = format.hexBuffer(tx.r);
+  const sBuf = format.hexBuffer(tx.s);
+  const badLenTx = new Transaction({
+    ...txMeta,
+    r: format.hex(rBuf.slice(1)),
+    s: format.hex(Buffer.concat([Buffer.from([rBuf[0]]), sBuf])),
+    v: tx.v,
+  });
+  expect(() => Transaction.decodeRaw(badLenTx.serialize())).toThrow();
+
+  // Invalid v
+  const badVTx = new Transaction({
+    ...txMeta,
+    r: tx.r,
+    s: tx.s,
+    v: 2,
+  });
+  expect(() => Transaction.decodeRaw(badVTx.serialize())).toThrow();
+});
