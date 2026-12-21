@@ -55,6 +55,16 @@ test('accessList of the caller is not modified, so it is still checked when it i
   expect(Object.keys(entries[0])).toEqual(['address', 'storageKeys']);
 });
 
+test('AccessList does not share the entries of the caller', () => {
+  const { entries } = new AccessList([[MAINNET_ADDRESS, STORAGE_KEYS]]);
+  const transaction = new Transaction({ ...common, to: HEX_ADDRESS, type: 1, gasPrice: 1, chainId: 1029, accessList: entries }).sign(KEY, 1029);
+  const raw = transaction.serialize();
+
+  entries[0].storageKeys[0] = STORAGE_KEYS[0].replace(/3$/, '4');
+  entries[0].address = MAINNET_ADDRESS;
+  expect(transaction.serialize()).toEqual(raw);
+});
+
 describe('explicit chainId of another network', () => {
   const message = '`to` address\'s networkId does not match current RPC\'s networkId';
 
@@ -95,6 +105,58 @@ describe('client without networkId', () => {
     const tx = await conflux.cfx.populateTransaction({ ...common, from: TESTNET_ADDRESS, to: TESTNET_ADDRESS, gasPrice: 1, type: 0, chainId: 1 });
     expect(tx.chainId).toEqual(1);
     expect(request).not.toHaveBeenCalled();
+    await expect(conflux.cfx.populateTransaction({ ...common, from: TESTNET_ADDRESS, to: MAINNET_ADDRESS, gasPrice: 1, type: 0, chainId: 1 })).rejects.toThrow('`to` address');
+  });
+
+  test.each([['gas'], ['storageLimit']])('simple transfer without %s does not call the RPC', async key => {
+    const conflux = new Conflux({ url: 'http://localhost:12537' });
+    const request = jest.spyOn(conflux.provider, 'request');
+    const tx = await conflux.cfx.populateTransaction({ ...common, [key]: undefined, from: TESTNET_ADDRESS, to: TESTNET_ADDRESS, gasPrice: 1, type: 0, chainId: 1 });
+    expect(tx[key]).toEqual({ gas: 21000, storageLimit: 0 }[key]);
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ['type detection', {}],
+    ['gasPrice', { type: 0 }],
+    ['maxPriorityFeePerGas', { type: 2, maxFeePerGas: 1 }],
+    ['maxFeePerGas', { type: 2, maxPriorityFeePerGas: 1 }],
+    ['gas estimation', { type: 0, gasPrice: 1, gas: undefined, data: '0x01' }],
+  ])('checks the addresses before the RPC is read for %s', async (_name, options) => {
+    for (const useHexAddressInParameter of [false, true]) {
+      const conflux = new Conflux({ url: 'http://localhost:12537', useHexAddressInParameter });
+      jest.spyOn(conflux.cfx, 'getStatus').mockResolvedValue(status(1029));
+      const request = jest.spyOn(conflux.provider, 'request');
+      await expect(conflux.cfx.populateTransaction({ ...common, from: TESTNET_ADDRESS, to: TESTNET_ADDRESS, chainId: 1, ...options }))
+        .rejects.toThrow('`from` address\'s networkId does not match current RPC\'s networkId');
+      expect(request).not.toHaveBeenCalled();
+    }
+  });
+
+  test('hex addresses do not need the networkId of the RPC', async () => {
+    const conflux = new Conflux({ url: 'http://localhost:12537', useHexAddressInParameter: true });
+    const getStatus = jest.spyOn(conflux.cfx, 'getStatus');
+    jest.spyOn(conflux.cfx, 'gasPrice').mockResolvedValue(BigInt(1));
+    await conflux.cfx.populateTransaction({ ...common, from: HEX_ADDRESS, to: HEX_ADDRESS, type: 0, chainId: 1 });
+    expect(getStatus).not.toHaveBeenCalled();
+  });
+
+  test.each([false, true])('BatchRequester checks with the networkId of the RPC, hex parameter %p', async useHexAddressInParameter => {
+    const conflux = new Conflux({ url: 'http://localhost:12537', useHexAddressInParameter });
+    const getStatus = jest.spyOn(conflux.cfx, 'getStatus').mockResolvedValue(status(1029));
+    const request = jest.spyOn(conflux.provider, 'request');
+    const sendBatch = jest.spyOn(conflux.provider, 'batch').mockResolvedValue(['0x1', '0x2']);
+    const execute = address => {
+      const batch = conflux.BatchRequest();
+      batch.addTransaction({ ...common, from: HEX_ADDRESS, to: address, gasPrice: 1, chainId: 1 });
+      batch.addTransaction({ ...common, from: HEX_ADDRESS, to: HEX_ADDRESS, gasPrice: 1, chainId: 1, accessList: [[address, []]] });
+      return batch.execute();
+    };
+
+    await expect(execute(TESTNET_ADDRESS)).rejects.toThrow('`to` address\'s networkId does not match current RPC\'s networkId');
+    expect(getStatus).toHaveBeenCalledTimes(1);
+    expect(request).not.toHaveBeenCalled();
+    expect(sendBatch).not.toHaveBeenCalled();
   });
 });
 
@@ -133,5 +195,7 @@ test('contract created before networkId is known', () => {
   conflux.networkId = 1029;
   expect(() => contract.f([TESTNET_ADDRESS])).toThrow('networkId does not match the contract');
   expect(() => contract.f([MAINNET_ADDRESS])).not.toThrow();
+  expect(() => contract.f([`0x2${HEX_ADDRESS.slice(3)}`])).toThrow('invalid Core Space address prefix');
+  expect(() => conflux.Contract({ abi, skipAddressPrefixCheck: true }).f([`0x2${HEX_ADDRESS.slice(3)}`])).not.toThrow();
   expect(abi).toEqual(original);
 });

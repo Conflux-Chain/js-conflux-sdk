@@ -9,7 +9,7 @@
   * Rejects invalid `bytes0` definitions in the `BytesCoder` constructor.
   * Rejects fixed-size `bytesN` inputs whose byte length does not equal `N` instead of silently right-padding shorter inputs with zero bytes. Callers that previously relied on implicit right zero-padding must explicitly pad inputs to `N` bytes.
 
-* **BREAKING**: Contracts created with a `networkId` now reject `address` arguments (including those nested in arrays and tuples) which are not valid Core Space addresses (`0x0`, `0x1` or `0x8` prefix).
+* **BREAKING**: Contracts of a client whose `networkId` is set now reject `address` arguments (including those nested in arrays and tuples) which are not valid Core Space addresses (`0x0`, `0x1` or `0x8` prefix).
   * Set `skipAddressPrefixCheck: true` in the `conflux.Contract()` options if the contract accepts eSpace addresses as `address` parameters, for example `crossToEvm` of the cross space bridge.
 * **BREAKING**: Base32 addresses whose network prefix does not match the current network are now rejected instead of being converted to the current network. This applies to `format.address(address, networkId)`, RPC address parameters, `from`, `to` and `accessList` of transactions, and `address` arguments of contracts.
   * To convert an address to another network on purpose, format its hex value: `format.address(format.hexAddress(address), networkId)`.

@@ -142,9 +142,8 @@ class Contract {
     }
     abi = lodash.cloneDeep(abi); // coder options are set on the items, don't modify the abi of the caller
     _feedAddressNetId(abi, conflux);
-    const networkId = conflux ? conflux.networkId : undefined;
     _feedAddressInputChecks(abi, {
-      _checkAddressPrefix: Boolean(networkId) && !skipAddressPrefixCheck,
+      _shouldCheckPrefix: () => Boolean(conflux && conflux.networkId) && !skipAddressPrefixCheck,
       _getExpectedNetworkId: () => (conflux ? conflux.networkId : undefined),
     });
     _feedByteOption(abi, decodeByteToHex);

@@ -15,7 +15,7 @@ class AddressCoder extends BaseCoder {
     super({ ...options, type });
     this.networkId = options.networkId;
     this._getNetworkId = options._getNetworkId;
-    this._checkAddressPrefix = Boolean(options._checkAddressPrefix);
+    this._shouldCheckPrefix = options._shouldCheckPrefix;
     this._getExpectedNetworkId = options._getExpectedNetworkId;
   }
 
@@ -27,7 +27,7 @@ class AddressCoder extends BaseCoder {
     const expectedNetworkId = this._getExpectedNetworkId ? this._getExpectedNetworkId() : undefined;
     const decoded = addressUtil.decodeNetworkAddress(address, expectedNetworkId, 'address argument\'s networkId does not match the contract\'s networkId');
     const addressBuf = decoded ? Buffer.from(decoded.hexAddress) : format.hexBuffer(format.hexAddress(address));
-    if (this._checkAddressPrefix) {
+    if (this._shouldCheckPrefix && this._shouldCheckPrefix()) {
       assert(validAddressPrefix(addressBuf), {
         message: 'invalid Core Space address prefix, set the contract option `skipAddressPrefixCheck` if an eSpace address is intended',
         expect: '0x0, 0x1, or 0x8 prefix',

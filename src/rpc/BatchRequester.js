@@ -8,7 +8,7 @@ const {
   validateFeeFields,
   populateEip1559Fees,
 } = require('./txFee');
-const { assertTxNetworkId } = require('./txNetwork');
+const { assertTxNetworkId, hasTxNetworkPrefix } = require('./txNetwork');
 
 const SEND_TX_METHOD = 'cfx_sendTransaction';
 const SEND_RAW_TX_METHOD = 'cfx_sendRawTransaction';
@@ -181,6 +181,14 @@ class BatchRequester {
       return baseFeePromises.get(key);
     };
 
+    // if networkId is not configured, check the addresses with the networkId of the RPC
+    let { networkId } = this.conflux;
+    const hasPrefix = this.requests.some(req => req.method === SEND_TX_METHOD && req.params[0] && hasTxNetworkPrefix(req.params[0]));
+    if (!isDefined(networkId) && hasPrefix) {
+      const status = await this.conflux.cfx.getStatus();
+      networkId = status.networkId;
+    }
+
     const txEntries = [];
     let needsEpochHeight = false;
     let needsGasPrice = false;
@@ -193,7 +201,7 @@ class BatchRequester {
       if (req.method === SEND_TX_METHOD && req.params[0]) {
         const tx = req.params[0];
         const draft = { ...tx };
-        assertTxNetworkId(draft, this.conflux.networkId);
+        assertTxNetworkId(draft, networkId);
 
         if (!draft.chainId) {
           draft.chainId = this.conflux.networkId;

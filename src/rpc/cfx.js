@@ -5,7 +5,7 @@ const addressUtil = require('../util/address');
 const CONST = require('../CONST');
 const { decodeCfxAddress, ADDRESS_TYPES } = require('../util/address');
 const PendingTransaction = require('../subscribe/PendingTransaction');
-const { assertTxNetworkId } = require('./txNetwork');
+const { assertTxNetworkId, hasTxNetworkPrefix } = require('./txNetwork');
 const Contract = require('../contract');
 const RPCTypes = require('./types/index');
 const {
@@ -472,35 +472,47 @@ class CFX extends RPCMethodFactory {
   async populateTransaction(options) {
     const {
       defaultGasPrice,
+      networkId,
     } = this.conflux;
 
-    let { networkId } = this.conflux;
+    // the addresses passed in, because the network prefix can be removed when they are formatted
+    const { from, to, accessList } = options;
+    const addresses = { from, to, accessList };
+
+    // Values read from the RPC belong to its network, which can be different from the chainId passed in.
+    // So if networkId is not configured, get it from the RPC and check the addresses before the first read.
+    let statusPromise;
+    const getCheckedStatus = () => {
+      if (!statusPromise) {
+        statusPromise = this.getStatus().then(status => {
+          assertTxNetworkId(addresses, status.networkId);
+          return status;
+        });
+      }
+      return statusPromise;
+    };
+    const needStatus = !isDefined(networkId) && hasTxNetworkPrefix(addresses);
+    const readRPC = async read => {
+      if (needStatus) {
+        await getCheckedStatus();
+      }
+      return read();
+    };
+
+    assertTxNetworkId(addresses, networkId);
 
     if (options.chainId === undefined) {
-      options.chainId = networkId;
+      options.chainId = isDefined(networkId) ? networkId : (await getCheckedStatus()).chainId;
     }
-
-    // nonce, epochHeight and gas are read from the RPC, so the addresses must belong to its network,
-    // which can be different from the chainId passed in
-    const readFromRPC = ['chainId', 'nonce', 'epochHeight', 'gas', 'storageLimit'].some(key => options[key] === undefined);
-    if (!isDefined(networkId) && readFromRPC) {
-      const status = await this.getStatus();
-      networkId = status.networkId;
-      if (options.chainId === undefined) {
-        options.chainId = status.chainId;
-      }
-    }
-
-    assertTxNetworkId(options, isDefined(networkId) ? networkId : options.chainId);
 
     options.from = this._formatAddress(options.from);
 
     if (options.nonce === undefined) {
-      options.nonce = await this.conflux.advanced.getNextUsableNonce(options.from);
+      options.nonce = await readRPC(() => this.conflux.advanced.getNextUsableNonce(options.from));
     }
 
     if (options.epochHeight === undefined) {
-      options.epochHeight = await this.epochNumber();
+      options.epochHeight = await readRPC(() => this.epochNumber());
     }
 
     normalizeTxType(options);
@@ -511,7 +523,7 @@ class CFX extends RPCMethodFactory {
     let hasFetchedBaseFee = false;
     const getBaseFeePerGas = async () => {
       if (!hasFetchedBaseFee) {
-        const block = await this.getBlockByEpochNumber(options.epochHeight, false);
+        const block = await readRPC(() => this.getBlockByEpochNumber(options.epochHeight, false));
         if (!block) {
           throw new Error(`Block not found for epoch ${options.epochHeight}`);
         }
@@ -540,7 +552,7 @@ class CFX extends RPCMethodFactory {
         gas = CONST.TRANSACTION_GAS;
         storageLimit = CONST.TRANSACTION_STORAGE_LIMIT;
       } else {
-        const { gasUsed, storageCollateralized } = await this.estimateGasAndCollateral(options);
+        const { gasUsed, storageCollateralized } = await readRPC(() => this.estimateGasAndCollateral(options));
         gas = gasUsed;
         storageLimit = storageCollateralized;
       }
@@ -558,7 +570,7 @@ class CFX extends RPCMethodFactory {
     if (options.type === CONST.TRANSACTION_TYPE_LEGACY || options.type === CONST.TRANSACTION_TYPE_EIP2930) {
       if (!isDefined(options.gasPrice)) {
         if (defaultGasPrice === undefined) {
-          const gasPrice = await this.gasPrice();
+          const gasPrice = await readRPC(() => this.gasPrice());
           options.gasPrice = Number(gasPrice) === 0 ? CONST.MIN_GAS_PRICE : gasPrice;
         } else {
           options.gasPrice = defaultGasPrice;
@@ -579,9 +591,13 @@ class CFX extends RPCMethodFactory {
       }
 
       await populateEip1559Fees(options, {
-        getMaxPriorityFeePerGas: () => this.maxPriorityFeePerGas(),
+        getMaxPriorityFeePerGas: () => readRPC(() => this.maxPriorityFeePerGas()),
         getBaseFeePerGas,
       });
+    }
+
+    if (needStatus && !statusPromise) { // nothing is read from the RPC, so its network is unknown
+      assertTxNetworkId(addresses, options.chainId);
     }
 
     return options;

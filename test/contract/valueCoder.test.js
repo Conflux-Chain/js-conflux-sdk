@@ -76,7 +76,7 @@ test('address', () => {
   );
 
   // Coders of Core Space contracts reject hex addresses with invalid type nibble
-  const checkedCoder = valueCoder({ type: 'address', networkId: 1, _checkAddressPrefix: true });
+  const checkedCoder = valueCoder({ type: 'address', networkId: 1, _shouldCheckPrefix: () => true });
   expect(() => checkedCoder.encode('0x2cAD0B19Bb29D4674531D6f115237E16AFcE377c')).toThrow('invalid Core Space address prefix');
   // Valid Core Space hex prefixes (0x0, 0x1, 0x8) encode normally
   testEncode(checkedCoder, '0x1cad0b19bb29d4674531d6f115237e16afce377c',

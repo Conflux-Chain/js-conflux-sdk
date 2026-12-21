@@ -1,4 +1,4 @@
-const { assertNetworkId } = require('../util/address');
+const { assertNetworkId, hasNetworkPrefix } = require('../util/address');
 const { AccessList, AccessListEntry } = require('../primitives/AccessList');
 
 /**
@@ -24,6 +24,24 @@ function assertAccessListNetworkId(accessList, networkId) {
 }
 
 /**
+ * Check whether any address of a transaction has a network prefix, otherwise there is nothing to assert.
+ *
+ * @param {object} tx
+ * @return {boolean}
+ */
+function hasTxNetworkPrefix(tx) {
+  const isPrefixed = address => Boolean(address) && hasNetworkPrefix(address.toString());
+  const entries = tx.accessList instanceof AccessList ? tx.accessList.entries : tx.accessList;
+
+  return isPrefixed(tx.from) || isPrefixed(tx.to) || (Array.isArray(entries) && entries.some(entry => {
+    if (entry instanceof AccessListEntry) {
+      return entry.networkId !== undefined;
+    }
+    return isPrefixed(Array.isArray(entry) ? entry[0] : entry && entry.address);
+  }));
+}
+
+/**
  * Assert that the base32 addresses of a transaction belong to the network of the RPC.
  *
  * @param {object} tx
@@ -35,4 +53,4 @@ function assertTxNetworkId(tx, networkId) {
   assertAccessListNetworkId(tx.accessList, networkId);
 }
 
-module.exports = { assertAccessListNetworkId, assertTxNetworkId };
+module.exports = { assertAccessListNetworkId, assertTxNetworkId, hasTxNetworkPrefix };
