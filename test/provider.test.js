@@ -186,6 +186,7 @@ describe('WebSocketProvider malformed frames', () => {
     '[{"params":null},null,1]',
     '{"id":"error"}',
     '{"id":["error"]}',
+    '{"id":{"toString":null}}',
     '{"id":"message"}',
     '{"id":"close"}',
     '{"params":{"subscription":"error","result":"boom"}}',

@@ -67,9 +67,9 @@ class WebSocketProvider extends BaseProvider {
       return;
     }
     const { id, params } = data;
-    const { subscription, result } = params || {};
+    const { subscription, result } = params && typeof params === 'object' ? params : {};
     const event = id || subscription;
-    if (!event || RESERVED_EVENTS.has(String(event))) {
+    if (!event || (typeof event !== 'string' && typeof event !== 'number') || RESERVED_EVENTS.has(String(event))) {
       return;
     }
     this.emit(event, id ? data : result);
