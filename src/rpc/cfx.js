@@ -526,10 +526,11 @@ class CFX extends RPCMethodFactory {
     // Values read from the RPC belong to its network, which can be different from the chainId passed in.
     // So if networkId is not configured, get it from the RPC and check the addresses before the first read.
     let resolvedNetworkId = networkId;
+    const needDefaultChainId = !isDefined(networkId) && options.chainId === undefined;
     let statusPromise;
     const getStatus = () => {
       if (!statusPromise) {
-        statusPromise = getCheckedStatus(this.conflux, [addresses]).then(status => {
+        statusPromise = getCheckedStatus(this.conflux, [addresses], { requireChainId: needDefaultChainId }).then(status => {
           if (!isDefined(resolvedNetworkId)) {
             resolvedNetworkId = status.networkId;
           }
@@ -677,9 +678,10 @@ class CFX extends RPCMethodFactory {
    * @private
    */
   async _populateAndSignTransaction(options, { checkRpcNetwork = false } = {}) {
-    await this._populateTransaction(options, { checkRpcNetwork });
-    const account = await this.conflux.wallet.get(`${options.from}`);
-    const signedTx = await account.signTransaction(options);
+    const tx = snapshotTxOptions(options);
+    await this._populateTransaction(tx, { checkRpcNetwork });
+    const account = await this.conflux.wallet.get(`${tx.from}`);
+    const signedTx = await account.signTransaction(tx);
     return signedTx.serialize();
   }
 

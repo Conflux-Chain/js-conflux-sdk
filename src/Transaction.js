@@ -269,9 +269,10 @@ class Transaction {
    * @return {Buffer}
    */
   encode(includeSignature) {
-    addressUtil.assertNetworkId(this.to, this.chainId, '`to` address\'s networkId does not match transaction chainId');
+    const expectedChainId = (this.chainId === undefined || this.chainId === null) ? this.chainId : format.uInt(this.chainId);
+    addressUtil.assertNetworkId(this.to, expectedChainId, '`to` address\'s networkId does not match transaction chainId');
     if (this.accessList) {
-      this.accessList.assertNetworkId(this.chainId, '`accessList` address\'s networkId does not match transaction chainId');
+      this.accessList.assertNetworkId(expectedChainId, '`accessList` address\'s networkId does not match transaction chainId');
     }
 
     let raw;

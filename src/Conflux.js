@@ -4,6 +4,7 @@ const format = require('./util/format');
 const cfxFormat = require('./rpc/types/formatter');
 const { assertAccessListNetworkId } = require('./rpc/txNetwork');
 const providerFactory = require('./provider');
+const { assertRequestIsReady } = require('./provider/BaseProvider');
 const Wallet = require('./wallet');
 const Contract = require('./contract');
 const INTERNAL_CONTRACTS = require('./contract/internal');
@@ -135,7 +136,8 @@ class Conflux {
   /**
    * Different kind provider API wrapper
    */
-  request(req) {
+  async request(req) {
+    assertRequestIsReady(req);
     if (this.provider.request) {
       return this.provider.request(req);
     }

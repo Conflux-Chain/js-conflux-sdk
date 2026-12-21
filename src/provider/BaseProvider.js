@@ -240,5 +240,7 @@ class BaseProvider extends EventEmitter {
   close() {}
 }
 
+BaseProvider.assertRequestIsReady = assertRequestIsReady;
+
 module.exports = BaseProvider;
 module.exports.RPCError = RPCError;

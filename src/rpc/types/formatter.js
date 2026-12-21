@@ -131,11 +131,13 @@ cfxFormat.callTxAdvance = function (networkId, toHexAddress = false, useVerboseA
   const accessListEntry = format({
     address: formatAddress,
     storageKeys: [format.hex64],
-  }, { pick: true }).$before(entry => (
-    Array.isArray(entry)
-      ? { address: entry[0], storageKeys: entry[1] === undefined ? [] : entry[1] }
-      : entry
-  ));
+  }, { pick: true }).$before(entry => {
+    if (!Array.isArray(entry)) {
+      return entry;
+    }
+    const [address, storageKeys = []] = entry;
+    return { address, storageKeys };
+  });
   return format({
     type: format.bigUIntHex.$or(null),
     from: formatAddress,

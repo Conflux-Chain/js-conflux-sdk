@@ -9,7 +9,7 @@ const {
   validateFeeFields,
   populateEip1559Fees,
 } = require('./txFee');
-const { assertTxChainId, assertTxNetworkId, hasTxNetworkPrefix, needsNetworkToFormat, getCheckedStatus } = require('./txNetwork');
+const { assertTxChainId, assertTxNetworkId, hasTxNetworkPrefix, needsNetworkToFormat, getCheckedStatus, snapshotTxOptions } = require('./txNetwork');
 
 const SEND_TX_METHOD = 'cfx_sendTransaction';
 const SEND_RAW_TX_METHOD = 'cfx_sendRawTransaction';
@@ -59,6 +59,20 @@ class BatchRequester {
     const deferredFormat = request && request.deferredFormat;
     txAddresses = txAddresses || (deferredFormat && deferredFormat.txAddresses) || (request && request.txAddresses);
     formatRequest = formatRequest || (deferredFormat && deferredFormat.format);
+    if (!formatRequest && request && request._deferredFormat
+      && (request.method === CALL_METHOD || request.method === ESTIMATE_METHOD)
+      && Array.isArray(request.params)) {
+      const tx = snapshotTxOptions(request.params[0]);
+      const restParams = request.params.slice(1);
+      txAddresses = txAddresses || tx;
+      formatRequest = networkId => ({
+        method: request.method,
+        params: [
+          this.conflux._formatCallTx(tx, networkId),
+          ...restParams,
+        ],
+      });
+    }
     this.requests.push(request);
     this.decoders.push(decoder);
     this.txAddressChecks.push(txAddresses);
@@ -227,10 +241,11 @@ class BatchRequester {
       }
     }
     // the RPC needs the network to format hex addresses into base32, for sends and for deferred call/estimate requests
+    const needsDefaultChainId = sendTxs.some(tx => !isDefined(tx.chainId));
     const needsNetworkForFormatting = txObjectsToCheck.some(tx => needsNetworkToFormat(this.conflux, tx));
     if (!isDefined(networkId)) {
-      if (sendTxs.some(tx => !isDefined(tx.chainId)) || txObjectsToCheck.some(hasTxNetworkPrefix) || needsNetworkForFormatting) {
-        const status = await getCheckedStatus(this.conflux, txObjectsToCheck);
+      if (needsDefaultChainId || txObjectsToCheck.some(hasTxNetworkPrefix) || needsNetworkForFormatting) {
+        const status = await getCheckedStatus(this.conflux, txObjectsToCheck, { requireChainId: needsDefaultChainId });
         networkId = status.networkId;
         defaultChainId = status.chainId;
       }
