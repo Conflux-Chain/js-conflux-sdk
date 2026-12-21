@@ -8,9 +8,6 @@ const { uIntCoder } = require('./IntegerCoder');
 const { pack, unpack } = require('./TupleCoder');
 
 const MAX_DECODE_ARRAY_LENGTH = 2 ** 20;
-// Zero-width items (null and empty tuple) are not bounded by the size of the data,
-// so all of them in one decoded stream share this limit.
-const MAX_DECODE_ZERO_WIDTH_ITEMS = 2 ** 16;
 
 function staticHeadWords(coder) {
   if (coder.dynamic) {
@@ -28,27 +25,11 @@ function staticHeadWords(coder) {
   return coder instanceof NullCoder ? 0 : 1;
 }
 
-/**
- * Count the zero-width items created by decoding one value.
- * Items in dynamic arrays are not included, they are counted when that array is decoded.
- */
-function zeroWidthItems(coder) {
-  if (coder instanceof NullCoder) {
-    return 1;
-  }
-
-  if (Array.isArray(coder.coders)) {
-    return coder.coders.length === 0 ? 1 : lodash.sum(coder.coders.map(zeroWidthItems));
-  }
-
-  if (coder.coder && coder.size !== undefined) {
-    return coder.size * zeroWidthItems(coder.coder);
-  }
-
-  return 0;
-}
-
 function assertDecodeLength(length, stream, coder) {
+  if (length === 0) {
+    return; // don't walk the abi of the items for every empty array
+  }
+
   const elementWords = staticHeadWords(coder.coder);
   const requiredWords = length * elementWords;
   const remainingWords = Math.floor((stream.string.length - stream.index) / WORD_CHARS);
@@ -60,22 +41,16 @@ function assertDecodeLength(length, stream, coder) {
     index: stream.index, // the whole stream can be very large, don't put it in the message
   });
 
+  // Zero-width items are not bounded by the size of the data. They are counted when they are decoded (see `unpack`),
+  // this only rejects the length before the array is allocated.
+  if (elementWords === 0) {
+    stream.assertZeroWidthItems(length, coder);
+  }
+
   assert(length <= MAX_DECODE_ARRAY_LENGTH, {
     message: 'array length exceeds max decode limit',
     expect: `<=${MAX_DECODE_ARRAY_LENGTH}`,
     got: length,
-    coder,
-  });
-
-  if (coder.size !== undefined) {
-    return; // the size is defined by the abi, and its items are already counted by the enclosing dynamic array
-  }
-
-  stream.zeroWidthItems += length * zeroWidthItems(coder.coder);
-  assert(stream.zeroWidthItems <= MAX_DECODE_ZERO_WIDTH_ITEMS, {
-    message: 'zero-width array items exceed max decode limit',
-    expect: `<=${MAX_DECODE_ZERO_WIDTH_ITEMS}`,
-    got: stream.zeroWidthItems,
     coder,
   });
 }

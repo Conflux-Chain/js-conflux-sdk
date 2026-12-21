@@ -330,6 +330,33 @@ describe('array', () => {
       expect(() => decode({ type: '[1000][]' }, [100000])).toThrow(message);
     });
 
+    test('zero-width items of static arrays without an enclosing dynamic array', () => {
+      expect(() => decode({ type: 'tuple[1024][1024]', components }, [])).toThrow(message);
+      expect(() => decode({ type: 'tuple', components: [{ type: 'tuple[1024][1024]', components }] }, [])).toThrow(message);
+      expect(decode({ type: 'tuple[100][100]', components }, [])).toHaveLength(100);
+    });
+
+    test('zero-width tuples and arrays which wrap other items are also counted', () => {
+      const nest = wrap => new Array(100).fill().reduce(wrap, { type: 'tuple', components });
+      const tuples = nest(component => ({ type: 'tuple', components: [component] }));
+      const arrays = nest(component => ({ ...component, type: `${component.type}[1]` }));
+
+      for (const component of [tuples, arrays]) {
+        const array = { ...component, type: `${component.type}[]` };
+        expect(() => decode(array, [2 ** 16])).toThrow(message);
+        expect(() => decode(array, [1000])).toThrow(message);
+        expect(decode(array, [600])).toHaveLength(600);
+      }
+    });
+
+    test('empty arrays do not walk the abi of their items', () => {
+      const coder = valueCoder({ type: 'tuple[]', components: [{ type: 'uint256' }] });
+      const getCoders = jest.fn(() => []);
+      Object.defineProperty(coder.coder, 'coders', { get: getCoders });
+      expect(coder.decode(new HexStream(`0x${word(0)}`))).toEqual([]);
+      expect(getCoders).not.toHaveBeenCalled();
+    });
+
     test('zero-width items are limited across all arrays of one stream', () => {
       const nested = length => [4, 128, 160, 192, 224, length, length, length, length];
       expect(() => decode({ type: 'tuple[][]', components }, nested(2 ** 15))).toThrow(message);

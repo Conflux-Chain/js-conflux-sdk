@@ -56,9 +56,14 @@ function unpack(coders, stream) {
     if (coder.dynamic) {
       const offset = format.uInt(uIntCoder.decode(stream)); // XXX: BigInt => Number, for length is enough.
       return new Pointer(startIndex + offset * 2);
-    } else {
-      return coder.decode(stream);
     }
+
+    const index = stream.index;
+    const value = coder.decode(stream);
+    if (stream.index === index) {
+      stream.countZeroWidthItem(coder);
+    }
+    return value;
   });
 
   lodash.zip(coders, array)
