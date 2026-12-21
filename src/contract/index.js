@@ -216,7 +216,7 @@ function _feedAddressPrefixCheck(abi, checkAddressPrefix) {
 
   function _feedCheck(items = []) {
     for (const meta of items) {
-      const baseType = meta.type.replace(/(\[[0-9]*])+$/, '');
+      const baseType = meta.type.split('[')[0];
       if (baseType === 'address') {
         meta._checkAddressPrefix = checkAddressPrefix;
       }
