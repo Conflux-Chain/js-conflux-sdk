@@ -5,7 +5,7 @@ const addressUtil = require('../util/address');
 const CONST = require('../CONST');
 const { decodeCfxAddress, ADDRESS_TYPES } = require('../util/address');
 const PendingTransaction = require('../subscribe/PendingTransaction');
-const { assertTxNetworkId, hasTxNetworkPrefix, getCheckedStatus } = require('./txNetwork');
+const { assertTxChainId, assertTxNetworkId, hasTxNetworkPrefix, getCheckedStatus, snapshotTxAddresses } = require('./txNetwork');
 const Contract = require('../contract');
 const RPCTypes = require('./types/index');
 const {
@@ -426,7 +426,7 @@ class CFX extends RPCMethodFactory {
     }
 
     wrapper.request = function (options, epochNumber) {
-      const txAddresses = options && { from: options.from, to: options.to, accessList: options.accessList };
+      const txAddresses = snapshotTxAddresses(options);
       const result = {
         request: {
           method: 'cfx_call',
@@ -448,12 +448,12 @@ class CFX extends RPCMethodFactory {
   _addRequestBuilderToEstimate() {
     const self = this;
 
-    async function wrapper(options, epochNumber, resolvedNetworkId) {
-      return self._estimateGasAndCollateral(options, epochNumber, resolvedNetworkId);
+    async function wrapper(options, epochNumber) {
+      return self._estimateGasAndCollateral(options, epochNumber);
     }
 
     wrapper.request = function (options, epochNumber) {
-      const txAddresses = options && { from: options.from, to: options.to, accessList: options.accessList };
+      const txAddresses = snapshotTxAddresses(options);
       const result = {
         request: {
           method: 'cfx_estimateGasAndCollateral',
@@ -525,6 +525,8 @@ class CFX extends RPCMethodFactory {
       options.chainId = isDefined(networkId) ? networkId : (await getStatus()).chainId;
     }
 
+    addressUtil.assertNetworkId(from, options.chainId, '`from` address\'s networkId does not match transaction chainId');
+
     if (options.nonce === undefined) {
       options.nonce = await readRPC(() => this.conflux.advanced.getNextUsableNonce(this._formatAddress(from, resolvedNetworkId)));
     }
@@ -573,7 +575,7 @@ class CFX extends RPCMethodFactory {
         const { gasUsed, storageCollateralized } = await readRPC(() => {
           const estimateTx = { ...options, from: this._formatAddress(from, resolvedNetworkId) };
           return isDefined(resolvedNetworkId) && !isDefined(networkId)
-            ? this.estimateGasAndCollateral(estimateTx, undefined, resolvedNetworkId)
+            ? this._estimateGasAndCollateral(estimateTx, undefined, resolvedNetworkId)
             : this.estimateGasAndCollateral(estimateTx);
         });
         gas = gasUsed;
@@ -627,7 +629,6 @@ class CFX extends RPCMethodFactory {
         resolvedNetworkId = options.chainId;
       }
     }
-    addressUtil.assertNetworkId(from, options.chainId, '`from` address\'s networkId does not match transaction chainId');
     options.from = this._formatAddress(from, resolvedNetworkId);
 
     return options;
@@ -681,10 +682,15 @@ class CFX extends RPCMethodFactory {
       networkId = status.networkId;
     }
 
+    const formattedTx = this.conflux._formatCallTx(options, networkId);
+    if (options && isDefined(options.chainId)) {
+      assertTxChainId(options, options.chainId);
+    }
+
     return this.conflux.request({
       method: 'cfx_sendTransaction',
       params: [
-        this.conflux._formatCallTx(options, networkId),
+        formattedTx,
         ...extra,
       ],
     });
@@ -752,7 +758,7 @@ class CFX extends RPCMethodFactory {
    */
   async _estimateGasAndCollateral(options, epochNumber, resolvedNetworkId) {
     try {
-      let networkId = isDefined(resolvedNetworkId) ? resolvedNetworkId : this.conflux.networkId;
+      let networkId = isDefined(this.conflux.networkId) ? this.conflux.networkId : resolvedNetworkId;
       if (options && hasTxNetworkPrefix(options)) {
         if (isDefined(networkId)) {
           if (!isDefined(this.conflux.networkId)) {

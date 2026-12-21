@@ -1,15 +1,16 @@
 const { assertNetworkId, hasNetworkPrefix } = require('../util/address');
 const { assert } = require('../util');
+const format = require('../util/format');
 const { AccessList, AccessListEntry } = require('../primitives/AccessList');
 
 /**
- * Assert that the base32 addresses of an accessList belong to the network of the RPC.
+ * Assert that the base32 addresses of an accessList belong to the expected network.
  *
  * @param {AccessList|array} accessList
  * @param {number} [networkId] - Skip the check if it is `undefined` or `null`
+ * @param {string} [message]
  */
-function assertAccessListNetworkId(accessList, networkId) {
-  const message = '`accessList` address\'s networkId does not match current RPC\'s networkId';
+function assertAccessListNetworkId(accessList, networkId, message = '`accessList` address\'s networkId does not match current RPC\'s networkId') {
   const entries = accessList instanceof AccessList ? accessList.entries : accessList;
   if (!Array.isArray(entries)) {
     return;
@@ -55,6 +56,47 @@ function assertTxNetworkId(tx, networkId) {
 }
 
 /**
+ * Snapshot a transaction's address fields so later caller mutations cannot hide prefixed entries.
+ *
+ * @param {object} tx
+ * @return {object|undefined}
+ */
+function snapshotTxAddresses(tx) {
+  if (!tx) {
+    return undefined;
+  }
+  const entries = tx.accessList instanceof AccessList ? tx.accessList.entries : tx.accessList;
+  const accessList = Array.isArray(entries)
+    ? entries.map(entry => {
+      if (entry instanceof AccessListEntry) {
+        return new AccessListEntry(entry.address, entry.storageKeys, entry.networkId);
+      }
+      return Array.isArray(entry) ? [entry[0]] : entry && { address: entry.address };
+    })
+    : tx.accessList;
+  return { from: tx.from, to: tx.to, accessList };
+}
+
+/**
+ * Assert that the base32 addresses of a transaction belong to its explicit signing chainId.
+ *
+ * @param {object} tx
+ * @param {number|string|bigint} [chainId]
+ */
+function assertTxChainId(tx, chainId) {
+  if (chainId === undefined || chainId === null) {
+    return;
+  }
+  const expected = format.uInt(chainId);
+  if (expected === 0) {
+    return;
+  }
+  assertNetworkId(tx.from, expected, '`from` address\'s networkId does not match transaction chainId');
+  assertNetworkId(tx.to, expected, '`to` address\'s networkId does not match transaction chainId');
+  assertAccessListNetworkId(tx.accessList, expected, '`accessList` address\'s networkId does not match transaction chainId');
+}
+
+/**
  * Get the status of the RPC, and assert that the base32 addresses of the transactions belong to its network.
  * It is used when networkId is not configured.
  *
@@ -71,4 +113,11 @@ async function getCheckedStatus(conflux, txs) {
   return status;
 }
 
-module.exports = { assertAccessListNetworkId, assertTxNetworkId, hasTxNetworkPrefix, getCheckedStatus };
+module.exports = {
+  assertAccessListNetworkId,
+  assertTxChainId,
+  assertTxNetworkId,
+  hasTxNetworkPrefix,
+  getCheckedStatus,
+  snapshotTxAddresses,
+};

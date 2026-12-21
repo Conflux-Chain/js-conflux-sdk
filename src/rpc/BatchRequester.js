@@ -8,8 +8,7 @@ const {
   validateFeeFields,
   populateEip1559Fees,
 } = require('./txFee');
-const { assertNetworkId } = require('../util/address');
-const { assertTxNetworkId, hasTxNetworkPrefix, getCheckedStatus } = require('./txNetwork');
+const { assertTxChainId, assertTxNetworkId, hasTxNetworkPrefix, getCheckedStatus } = require('./txNetwork');
 
 const SEND_TX_METHOD = 'cfx_sendTransaction';
 const SEND_RAW_TX_METHOD = 'cfx_sendRawTransaction';
@@ -202,7 +201,8 @@ class BatchRequester {
       }
       if (this.txAddressChecks[i]) {
         txObjectsToCheck.push(this.txAddressChecks[i]);
-      } else if (
+      }
+      if (
         (req.method === SEND_TX_METHOD || req.method === CALL_METHOD || req.method === ESTIMATE_METHOD)
         && req.params && req.params[0]
       ) {
@@ -237,7 +237,7 @@ class BatchRequester {
         if (!draft.chainId) {
           draft.chainId = defaultChainId;
         }
-        assertNetworkId(draft.from, draft.chainId, '`from` address\'s networkId does not match transaction chainId');
+        assertTxChainId(draft, draft.chainId);
 
         if (!isDefined(draft.epochHeight)) {
           needsEpochHeight = true;
@@ -381,7 +381,7 @@ class BatchRequester {
             gasLimit,
             storageCollateralized,
           } = isDefined(this._resolvedNetworkId) && !isDefined(this.conflux.networkId)
-            ? await this.conflux.cfx.estimateGasAndCollateral(estimateTx, undefined, this._resolvedNetworkId)
+            ? await this.conflux.cfx._estimateGasAndCollateral(estimateTx, undefined, this._resolvedNetworkId)
             : await this.conflux.cfx.estimateGasAndCollateral(estimateTx);
           if (missingGas) {
             req.params[0].gas = gasLimit;
@@ -394,8 +394,12 @@ class BatchRequester {
     }
   }
 
+  _effectiveNetworkId() {
+    return isDefined(this.conflux.networkId) ? this.conflux.networkId : this._resolvedNetworkId;
+  }
+
   _markNonceUsed(from, nonce) {
-    from = format.address(from, this.conflux.networkId);
+    from = format.address(from, this._effectiveNetworkId());
     nonce = format.bigUInt(nonce);
 
     if (!this.accountUsedNonces[from]) {
@@ -405,24 +409,26 @@ class BatchRequester {
   }
 
   _isNonceUsed(from, nonce) {
-    from = format.address(from, this.conflux.networkId);
+    from = format.address(from, this._effectiveNetworkId());
     nonce = format.bigUInt(nonce);
 
     return this.accountUsedNonces[from] && this.accountUsedNonces[from][nonce];
   }
 
   async _getNextNonce(from) {
-    from = format.address(from, this.conflux.networkId);
-    let _nonce = this.accountNextNonces[from];
+    const networkId = this._effectiveNetworkId();
+    const key = format.address(from, networkId);
+    let _nonce = this.accountNextNonces[key];
     if (_nonce === undefined) {
-      _nonce = await this.conflux.advanced.getNextUsableNonce(from);
+      const rpcFrom = this.conflux._formatAddress(from, networkId);
+      _nonce = await this.conflux.advanced.getNextUsableNonce(rpcFrom);
     }
     //
-    while (this.accountUsedNonces[from] && this.accountUsedNonces[from][_nonce]) {
+    while (this.accountUsedNonces[key] && this.accountUsedNonces[key][_nonce]) {
       _nonce += BigInt(1);
     }
 
-    this.accountNextNonces[from] = _nonce + BigInt(1); // update next nonce
+    this.accountNextNonces[key] = _nonce + BigInt(1); // update next nonce
 
     return _nonce;
   }
