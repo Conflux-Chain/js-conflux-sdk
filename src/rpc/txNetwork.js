@@ -73,26 +73,31 @@ function assertTxNetworkId(tx, networkId) {
 }
 
 /**
- * Take an independent snapshot of a transaction's options, so later mutations by the caller
- * can neither change the request that is sent nor hide prefixed addresses from validation.
- *
- * @param {object} tx
- * @return {object|undefined}
- */
-/**
  * Copy a value that may be a mutable Buffer or an object whose `toString()` is an address,
  * like an `Account`, so the snapshot does not change with the caller's object.
+ * Other objects (for example JSBI values of browser builds) are kept as they are,
+ * because they are formatted by their own field formatter.
  */
 function copyAddressValue(value) {
   if (Buffer.isBuffer(value)) {
     return Buffer.from(value);
   }
   if (value && typeof value === 'object' && typeof value.toString === 'function') {
-    return value.toString();
+    const str = value.toString();
+    if (typeof str === 'string' && (hasNetworkPrefix(str) || /^0x[0-9a-fA-F]{40}$/.test(str))) {
+      return str;
+    }
   }
   return value;
 }
 
+/**
+ * Take an independent snapshot of a transaction's options, so later mutations by the caller
+ * can neither change the request that is sent nor hide prefixed addresses from validation.
+ *
+ * @param {object} tx
+ * @return {object|undefined}
+ */
 function snapshotTxOptions(tx) {
   if (!tx) {
     return undefined;

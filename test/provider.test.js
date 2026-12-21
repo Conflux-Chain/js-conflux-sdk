@@ -15,6 +15,11 @@ test('BaseProvider', async () => {
   expect(provider.constructor.name).toEqual('BaseProvider');
 
   await expect(provider.call('cfx_epochNumber')).rejects.toThrow('BaseProvider.request not implement');
+  // an empty request is rejected locally, it is not sent without a method
+  const transport = jest.spyOn(provider, '_request');
+  await expect(provider.request(null)).rejects.toThrow(TypeError);
+  await expect(provider.request()).rejects.toThrow(TypeError);
+  expect(transport).not.toHaveBeenCalled();
 
   expect(await provider.batch([])).toEqual([]);
 

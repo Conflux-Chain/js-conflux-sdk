@@ -428,15 +428,17 @@ class CFX extends RPCMethodFactory {
   _deferredCallRequest(method, options, epochNumber, decoder) {
     // an independent snapshot, so caller's mutations after building can not change the request
     const tx = snapshotTxOptions(options);
+    // build a new, wire-ready request for the network, without modifying the descriptor
+    const buildRequest = networkId => ({
+      method,
+      params: [
+        this.conflux._formatCallTx(tx, networkId),
+        epochNumber,
+      ],
+    });
     const result = { decoder };
     if (isDefined(this.conflux.networkId)) {
-      const request = {
-        method,
-        params: [
-          this.conflux._formatCallTx(tx, this.conflux.networkId),
-          epochNumber,
-        ],
-      };
+      const request = buildRequest(this.conflux.networkId);
       // keep the original addresses, so the batch can still validate them against its execution network
       Object.defineProperty(request, 'txAddresses', { value: tx });
       result.request = request;
@@ -446,6 +448,7 @@ class CFX extends RPCMethodFactory {
     // The RPC network is unknown, so the addresses can only be formatted after the batch has resolved it.
     // The metadata is kept on the request itself (non-enumerable), so it survives destructuring
     // `{ request, decoder }` as well as spreading the descriptor.
+    // The batch submits the request returned by `format`, which has no `deferredFormat` marker.
     const request = {
       method,
       params: [
@@ -456,14 +459,12 @@ class CFX extends RPCMethodFactory {
     Object.defineProperty(request, 'deferredFormat', {
       value: {
         txAddresses: tx,
-        format: networkId => {
-          request.params[0] = this.conflux._formatCallTx(tx, networkId);
-        },
+        format: buildRequest,
       },
     });
     result.request = request;
     result.txAddresses = tx;
-    result.formatRequest = request.deferredFormat.format;
+    result.formatRequest = buildRequest;
     return result;
   }
 

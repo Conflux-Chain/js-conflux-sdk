@@ -88,7 +88,7 @@ class BaseProvider extends EventEmitter {
    */
   async request(req) {
     assertRequestIsReady(req);
-    const { method, params = [] } = req || {};
+    const { method, params = [] } = req;
     const startTime = Date.now();
     const data = { jsonrpc: '2.0', id: this.requestId(), method, params };
     const safeData = sanitizeRpcPayload(data);

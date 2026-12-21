@@ -3,6 +3,7 @@ const cfxFormat = require('../src/rpc/types/formatter');
 const BatchRequester = require('../src/rpc/BatchRequester');
 const BaseProvider = require('../src/provider/BaseProvider');
 const RPCError = require('../src/provider/RPCError');
+const { spyBatch } = require('./index');
 
 const conflux = new Conflux({
   url: 'http://localhost:12537',
@@ -96,7 +97,7 @@ test('RPC methods request builder', async () => {
   // The deferred metadata lives on the request object, so it survives destructuring into `{ request, decoder }`.
   const unconfigured = new Conflux({ url: 'http://localhost:12537' });
   jest.spyOn(unconfigured.cfx, 'getStatus').mockResolvedValue({ chainId: 1, networkId: 1, latestCheckpoint: 0, latestConfirmed: 0, latestState: 0, latestFinalized: 0, epochNumber: 1, blockNumber: 1, pendingTxNumber: 0, bestHash: `0x${'0'.repeat(64)}` });
-  const sendBatch = jest.spyOn(unconfigured.provider, 'batch').mockResolvedValue(['0x']);
+  const sendBatch = spyBatch(unconfigured, ['0x']);
   const deferredOptions = { to: targetAddress, data: '0x01', value: BigInt(1) };
   const { request, decoder } = unconfigured.cfx.call.request(deferredOptions);
   expect(request.params[0]).toEqual(deferredOptions);
@@ -765,7 +766,7 @@ describe('BatchRequester EIP-1559 fee handling', () => {
       gasLimit: BigInt(21000),
       storageCollateralized: BigInt(0),
     });
-    const hexBatchSpy = jest.spyOn(hexConflux.provider, 'batch').mockResolvedValue([
+    const hexBatchSpy = spyBatch(hexConflux, [
       `0x${'1'.padStart(64, '0')}`,
     ]);
 

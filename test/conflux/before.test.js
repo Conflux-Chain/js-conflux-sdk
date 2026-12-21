@@ -277,7 +277,7 @@ test('sendTransaction', async () => {
     value: 0,
     storageLimit: 1000000,
     epochHeight: 200,
-    chainId: 0,
+    chainId: 1,
     data: '0xabcd',
   }, PASSWORD);
 
@@ -290,7 +290,7 @@ test('sendTransaction', async () => {
     value: '0x0',
     storageLimit: '0xf4240',
     epochHeight: '0xc8',
-    chainId: '0x0',
+    chainId: '0x1',
     data: '0xabcd',
   }, PASSWORD);
 

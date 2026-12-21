@@ -1,6 +1,8 @@
 const { Conflux, Transaction, format } = require('../src');
 const { AccessList } = require('../src/primitives/AccessList');
+const JSBI = require('../src/util/jsbi');
 const KEY = require('./index').TEST_KEY;
+const { spyBatch } = require('./index');
 
 const HEX_ADDRESS = '0x1123456789012345678901234567890123456789';
 const MAINNET_ADDRESS = format.address(HEX_ADDRESS, 1029);
@@ -238,7 +240,7 @@ describe('client without networkId', () => {
     const account = conflux.wallet.addPrivateKey(KEY);
     conflux.networkId = undefined;
     jest.spyOn(conflux.cfx, 'getStatus').mockResolvedValue(status(1029));
-    const sendBatch = jest.spyOn(conflux.provider, 'batch').mockResolvedValue(['0x1']);
+    const sendBatch = spyBatch(conflux, ['0x1']);
     const batch = conflux.BatchRequest();
     batch.addTransaction({ ...common, from: account.address, to: MAINNET_ADDRESS, gasPrice: 1 });
     await batch.execute();
@@ -259,7 +261,7 @@ describe('client without networkId', () => {
     const conflux = new Conflux({ url: 'http://localhost:12537', useHexAddressInParameter });
     const getStatus = jest.spyOn(conflux.cfx, 'getStatus').mockResolvedValue(status(1029));
     const request = jest.spyOn(conflux.provider, 'request');
-    const sendBatch = jest.spyOn(conflux.provider, 'batch').mockResolvedValue(['0x1', '0x2']);
+    const sendBatch = spyBatch(conflux, ['0x1', '0x2']);
     const execute = address => {
       const batch = conflux.BatchRequest();
       batch.addTransaction({ ...common, from: HEX_ADDRESS, to: address, gasPrice: 1, chainId: 1 });
@@ -276,7 +278,7 @@ describe('client without networkId', () => {
   test('BatchRequester checks cfx.call.request and cfx.estimateGasAndCollateral.request', async () => {
     const conflux = new Conflux({ url: 'http://localhost:12537' });
     const getStatus = jest.spyOn(conflux.cfx, 'getStatus').mockResolvedValue(status(1029));
-    const sendBatch = jest.spyOn(conflux.provider, 'batch').mockResolvedValue(['0x', { gasUsed: '0x5208', gasLimit: '0x5208', storageCollateralized: '0x0' }]);
+    const sendBatch = spyBatch(conflux, ['0x', { gasUsed: '0x5208', gasLimit: '0x5208', storageCollateralized: '0x0' }]);
 
     const badBatch = conflux.BatchRequest();
     badBatch.add(conflux.cfx.call.request({ to: TESTNET_ADDRESS }));
@@ -295,7 +297,7 @@ describe('client without networkId', () => {
     // which resolves the RPC network first, so a matching prefix is accepted and a mismatched one is rejected.
     const hexConflux = new Conflux({ url: 'http://localhost:12537', useHexAddressInParameter: true });
     jest.spyOn(hexConflux.cfx, 'getStatus').mockResolvedValue(status(1029));
-    const hexSendBatch = jest.spyOn(hexConflux.provider, 'batch').mockResolvedValue(['0x', { gasUsed: '0x5208', gasLimit: '0x5208', storageCollateralized: '0x0' }]);
+    const hexSendBatch = spyBatch(hexConflux, ['0x', { gasUsed: '0x5208', gasLimit: '0x5208', storageCollateralized: '0x0' }]);
 
     const hexBadBatch = hexConflux.BatchRequest();
     hexBadBatch.add(hexConflux.cfx.call.request({ to: TESTNET_ADDRESS }));
@@ -333,7 +335,7 @@ describe('client without networkId', () => {
     const conflux = new Conflux({ url: 'http://localhost:12537', useHexAddressInParameter: true });
     const getStatus = jest.spyOn(conflux.cfx, 'getStatus').mockResolvedValue(status(1029));
     const request = jest.spyOn(conflux.provider, 'request').mockResolvedValue({ gasUsed: '0x5208', gasLimit: '0x5208', storageCollateralized: '0x0' });
-    const sendBatch = jest.spyOn(conflux.provider, 'batch').mockResolvedValue(['0x1', '0x2']);
+    const sendBatch = spyBatch(conflux, ['0x1', '0x2']);
 
     await conflux.cfx.populateTransaction({
       ...common, gas: undefined, data: '0x01', from: MAINNET_ADDRESS, to: MAINNET_ADDRESS, gasPrice: 1, type: 0, chainId: 1029,
@@ -399,7 +401,7 @@ describe('client without networkId', () => {
   test('call.request snapshot is independent and its deferred formatting survives descriptor spread', async () => {
     const conflux = new Conflux({ url: 'http://localhost:12537' });
     jest.spyOn(conflux.cfx, 'getStatus').mockResolvedValue(status(1029));
-    const sendBatch = jest.spyOn(conflux.provider, 'batch').mockResolvedValue([{ gasUsed: '0x5208', gasLimit: '0x5208', storageCollateralized: '0x0' }, '0x']);
+    const sendBatch = spyBatch(conflux, [{ gasUsed: '0x5208', gasLimit: '0x5208', storageCollateralized: '0x0' }, '0x']);
     const options = { to: MAINNET_ADDRESS, data: '0x01', value: BigInt(1), accessList: [{ address: MAINNET_ADDRESS, storageKeys: [...STORAGE_KEYS] }] };
 
     const batch = conflux.BatchRequest();
@@ -419,7 +421,7 @@ describe('client without networkId', () => {
   test('call.request snapshot copies nested Buffers of accessList entries', async () => {
     const conflux = new Conflux({ url: 'http://localhost:12537' });
     jest.spyOn(conflux.cfx, 'getStatus').mockResolvedValue(status(1029));
-    const sendBatch = jest.spyOn(conflux.provider, 'batch').mockResolvedValue(['0x']);
+    const sendBatch = spyBatch(conflux, ['0x']);
     const key = Buffer.alloc(32, 1);
     const address = Buffer.from(HEX_ADDRESS.slice(2), 'hex');
     const options = { to: HEX_ADDRESS, accessList: [{ address, storageKeys: [key] }] };
@@ -437,7 +439,7 @@ describe('client without networkId', () => {
   test('call.request snapshot turns Account objects into address strings', async () => {
     const conflux = new Conflux({ url: 'http://localhost:12537' });
     jest.spyOn(conflux.cfx, 'getStatus').mockResolvedValue(status(1029));
-    const sendBatch = jest.spyOn(conflux.provider, 'batch').mockResolvedValue(['0x']);
+    const sendBatch = spyBatch(conflux, ['0x']);
     const account = { address: MAINNET_ADDRESS, toString() { return this.address; } };
 
     const batch = conflux.BatchRequest();
@@ -451,7 +453,7 @@ describe('client without networkId', () => {
   test('call.request snapshot is not polluted by an own __proto__ key', async () => {
     const conflux = new Conflux({ url: 'http://localhost:12537' });
     jest.spyOn(conflux.cfx, 'getStatus').mockResolvedValue(status(1029));
-    const sendBatch = jest.spyOn(conflux.provider, 'batch').mockResolvedValue(['0x']);
+    const sendBatch = spyBatch(conflux, ['0x']);
     const options = JSON.parse('{"data": "0x01", "__proto__": {"from": "0x1123456789012345678901234567890123456789", "to": "0x1123456789012345678901234567890123456789", "value": "0x1"}}');
 
     const { request } = conflux.cfx.call.request(options);
@@ -475,6 +477,35 @@ describe('client without networkId', () => {
     await expect(conflux.provider.batch([request])).rejects.toThrow('not formatted yet');
   });
 
+  test('deferred requests pass the real provider.batch and the descriptor can be reused', async () => {
+    const conflux = new Conflux({ url: 'http://localhost:12537' });
+    jest.spyOn(conflux.cfx, 'getStatus').mockResolvedValue(status(1029));
+    const transport = jest.spyOn(conflux.provider, '_requestBatch').mockImplementation(async dataArray => dataArray.map(data => ({ jsonrpc: '2.0', id: data.id, result: '0x' })));
+    const descriptor = conflux.cfx.call.request({ to: MAINNET_ADDRESS, value: BigInt(1) });
+    const original = descriptor.request.params[0];
+
+    for (let i = 0; i < 2; i += 1) {
+      const batch = conflux.BatchRequest();
+      batch.add(descriptor);
+      await expect(batch.execute()).resolves.toEqual(['0x']); // eslint-disable-line no-await-in-loop
+    }
+    expect(transport).toHaveBeenCalledTimes(2);
+    expect(transport.mock.calls[1][0][0].params[0]).toEqual({ to: MAINNET_ADDRESS, value: '0x1' });
+    expect(descriptor.request.params[0]).toBe(original);
+    expect(descriptor.request.deferredFormat).toBeDefined();
+  });
+
+  test('call.request snapshot keeps JSBI values for their field formatters', async () => {
+    const conflux = new Conflux({ url: 'http://localhost:12537' });
+    jest.spyOn(conflux.cfx, 'getStatus').mockResolvedValue(status(1029));
+    const sendBatch = spyBatch(conflux, ['0x']);
+
+    const batch = conflux.BatchRequest();
+    batch.add(conflux.cfx.call.request({ to: MAINNET_ADDRESS, data: JSBI.BigInt(255), value: JSBI.BigInt(1) }));
+    await batch.execute();
+    expect(sendBatch.mock.calls[0][0][0].params[0]).toEqual({ to: MAINNET_ADDRESS, data: '0xff', value: '0x1' });
+  });
+
   test('call.request with networkId keeps original addresses for batch validation after updateNetworkId', async () => {
     const conflux = new Conflux({ url: 'http://localhost:12537', networkId: 1029, useHexAddressInParameter: true });
     const { request } = conflux.cfx.call.request({ to: MAINNET_ADDRESS });
@@ -489,7 +520,7 @@ describe('client without networkId', () => {
   test('empty accessList does not need the networkId of the RPC', async () => {
     const conflux = new Conflux({ url: 'http://localhost:12537', useHexAddressInParameter: true });
     const getStatus = jest.spyOn(conflux.cfx, 'getStatus');
-    const sendBatch = jest.spyOn(conflux.provider, 'batch').mockResolvedValue([{ gasUsed: '0x5208', gasLimit: '0x5208', storageCollateralized: '0x0' }]);
+    const sendBatch = spyBatch(conflux, [{ gasUsed: '0x5208', gasLimit: '0x5208', storageCollateralized: '0x0' }]);
 
     const batch = conflux.BatchRequest();
     batch.add(conflux.cfx.estimateGasAndCollateral.request({ data: '0x01', accessList: [] }));
@@ -541,7 +572,7 @@ describe('client without networkId', () => {
     conflux.networkId = undefined;
     jest.spyOn(conflux.cfx, 'getStatus').mockResolvedValue(status(1029));
     const getNonce = jest.spyOn(conflux.advanced, 'getNextUsableNonce').mockResolvedValue(BigInt(7));
-    const sendBatch = jest.spyOn(conflux.provider, 'batch').mockResolvedValue(['0x1']);
+    const sendBatch = spyBatch(conflux, ['0x1']);
 
     const batch = conflux.BatchRequest();
     batch.addTransaction({ ...common, nonce: undefined, from: account.address, to: MAINNET_ADDRESS, gasPrice: 1 });
@@ -576,7 +607,7 @@ describe('client without networkId', () => {
     const account = conflux.wallet.addPrivateKey(KEY);
     const hexFrom = format.hexAddress(account.address);
     const getNonce = jest.spyOn(conflux.advanced, 'getNextUsableNonce').mockResolvedValue(BigInt(3));
-    const sendBatch = jest.spyOn(conflux.provider, 'batch').mockResolvedValue(['0x1', '0x1']);
+    const sendBatch = spyBatch(conflux, ['0x1', '0x1']);
 
     const batch = conflux.BatchRequest();
     batch.addTransaction({ ...common, nonce: undefined, from: hexFrom, to: HEX_ADDRESS, gasPrice: 1, chainId: 1 });
@@ -592,7 +623,7 @@ describe('client without networkId', () => {
   test('BatchRequester keeps an explicit chainId of 0', async () => {
     const conflux = new Conflux({ url: 'http://localhost:12537' });
     const getStatus = jest.spyOn(conflux.cfx, 'getStatus').mockResolvedValue(status(1029));
-    const sendBatch = jest.spyOn(conflux.provider, 'batch').mockResolvedValue(['0x1']);
+    const sendBatch = spyBatch(conflux, ['0x1']);
 
     const batch = conflux.BatchRequest();
     batch.addTransaction({ ...common, from: HEX_ADDRESS, to: HEX_ADDRESS, gasPrice: 1, chainId: 0 });
@@ -603,11 +634,31 @@ describe('client without networkId', () => {
     expect(getStatus).toHaveBeenCalledTimes(1);
   });
 
+  test('BatchRequester reserves nonces per chain, so a raw transaction of another chain does not shift them', async () => {
+    const conflux = new Conflux({ url: 'http://localhost:12537', networkId: 1029 });
+    const account = conflux.wallet.addPrivateKey(KEY);
+    jest.spyOn(conflux.advanced, 'getNextUsableNonce').mockResolvedValue(BigInt(3));
+    const sendBatch = spyBatch(conflux, ['0x1', '0x1', '0x1']);
+    const rawTx = chainId => new Transaction({ ...common, nonce: 3, to: HEX_ADDRESS, gasPrice: 1, chainId }).sign(KEY, chainId).serialize();
+
+    const batch = conflux.BatchRequest();
+    batch.add({ request: { method: 'cfx_sendRawTransaction', params: [rawTx(1)] } });
+    batch.addTransaction({ ...common, nonce: undefined, from: account.address, to: HEX_ADDRESS, gasPrice: 1 });
+    batch.add({ request: { method: 'cfx_sendRawTransaction', params: [rawTx(1029)] } });
+    batch.addTransaction({ ...common, nonce: undefined, from: account.address, to: HEX_ADDRESS, gasPrice: 1 });
+    await batch.execute();
+
+    const sent = sendBatch.mock.calls[0][0];
+    expect(Transaction.decodeRaw(sent[1].params[0]).nonce).toEqual(BigInt(3));
+    // nonces of the same chain are still reserved in sequence
+    expect(Transaction.decodeRaw(sent[3].params[0]).nonce).toEqual(BigInt(4));
+  });
+
   test('BatchRequester accepts an Account instance as from', async () => {
     const conflux = new Conflux({ url: 'http://localhost:12537', networkId: 1029 });
     const account = conflux.wallet.addPrivateKey(KEY);
     const getNonce = jest.spyOn(conflux.advanced, 'getNextUsableNonce').mockResolvedValue(BigInt(3));
-    const sendBatch = jest.spyOn(conflux.provider, 'batch').mockResolvedValue(['0x1', '0x1']);
+    const sendBatch = spyBatch(conflux, ['0x1', '0x1']);
 
     const batch = conflux.BatchRequest();
     batch.addTransaction({ ...common, nonce: undefined, from: account, to: HEX_ADDRESS, gasPrice: 1 });

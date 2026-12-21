@@ -29,6 +29,7 @@ class BatchRequester {
     this.decoders = [];
     this.txAddressChecks = [];
     this.requestFormatters = [];
+    this.formattedRequests = [];
     this.accountNextNonces = {};
     this.accountUsedNonces = {};
     this._resolvedNetworkId = undefined;
@@ -81,6 +82,7 @@ class BatchRequester {
     this.decoders = [];
     this.txAddressChecks = [];
     this.requestFormatters = [];
+    this.formattedRequests = [];
     this.accountNextNonces = {};
     this.accountUsedNonces = {};
     this._resolvedNetworkId = undefined;
@@ -99,6 +101,11 @@ class BatchRequester {
     await this._prepareGasAndStorage();
     // eslint-disable-next-line no-plusplus
     for (let i = 0; i < this.requests.length; i++) {
+      if (this.formattedRequests[i]) {
+        // a fresh, wire-ready request built for the resolved network (without the `deferredFormat` marker)
+        _requests[i] = this.formattedRequests[i];
+        continue; // eslint-disable-line no-continue
+      }
       const req = this.requests[i];
 
       if (req.method === SEND_TX_METHOD && req.params[0]) {
@@ -134,8 +141,9 @@ class BatchRequester {
       const req = this.requests[i];
 
       if (req.method === SEND_RAW_TX_METHOD) {
+        // nonces are reserved per chain, so a raw transaction of another chain can not shift the nonces of this one
         const _tx = Transaction.decodeRaw(req.params[0]);
-        this._markNonceUsed(_tx.from, _tx.nonce);
+        this._markNonceUsed(_tx.from, _tx.nonce, _tx.chainId);
       }
 
       if (
@@ -145,13 +153,13 @@ class BatchRequester {
         && this.conflux.wallet.has(req.params[0].from)
       ) {
         // prepare nonce
-        const from = req.params[0].from;
+        const { from, chainId } = req.params[0];
         let _nonce = req.params[0].nonce;
-        if (_nonce === undefined || _nonce === null || this._isNonceUsed(from, _nonce)) {
-          _nonce = await this._getNextNonce(from);
+        if (_nonce === undefined || _nonce === null || this._isNonceUsed(from, _nonce, chainId)) {
+          _nonce = await this._getNextNonce(from, chainId);
           req.params[0].nonce = _nonce;
         }
-        this._markNonceUsed(from, _nonce);
+        this._markNonceUsed(from, _nonce, chainId);
       }
     }
   }
@@ -232,12 +240,8 @@ class BatchRequester {
     this._resolvedNetworkId = networkId;
 
     // requests built by `call.request` and `estimateGasAndCollateral.request` keep the original addresses
-    // until the RPC network is known, so format them now.
-    this.requestFormatters.forEach(formatRequest => {
-      if (formatRequest) {
-        formatRequest(networkId);
-      }
-    });
+    // until the RPC network is known, so build the requests to submit now. The descriptors are not modified.
+    this.formattedRequests = this.requestFormatters.map(formatRequest => (formatRequest ? formatRequest(networkId) : undefined));
 
     const txEntries = [];
     let needsEpochHeight = false;
@@ -417,8 +421,8 @@ class BatchRequester {
     return isDefined(this.conflux.networkId) ? this.conflux.networkId : this._resolvedNetworkId;
   }
 
-  _markNonceUsed(from, nonce) {
-    from = this._nonceKey(from);
+  _markNonceUsed(from, nonce, chainId) {
+    from = this._nonceKey(from, chainId);
     nonce = format.bigUInt(nonce);
 
     if (!this.accountUsedNonces[from]) {
@@ -427,26 +431,28 @@ class BatchRequester {
     this.accountUsedNonces[from][nonce] = true;
   }
 
-  _isNonceUsed(from, nonce) {
-    from = this._nonceKey(from);
+  _isNonceUsed(from, nonce, chainId) {
+    from = this._nonceKey(from, chainId);
     nonce = format.bigUInt(nonce);
 
     return this.accountUsedNonces[from] && this.accountUsedNonces[from][nonce];
   }
 
   /**
-   * The nonce caches are keyed by the hex address, which does not depend on a resolved network ID.
+   * The nonce caches are keyed by the chainId and the hex address, which does not depend on a resolved network ID.
    * @param {string} from
+   * @param {number|string|bigint} [chainId]
    * @return {string}
    */
-  _nonceKey(from) {
+  _nonceKey(from, chainId) {
     // `from` may be an Account instance, a Buffer, a hex or a base32 address
     const decoded = addressUtil.decodeNetworkAddress(from);
-    return format.hexAddress(decoded ? Buffer.from(decoded.hexAddress) : from).toLowerCase();
+    const hexAddress = format.hexAddress(decoded ? Buffer.from(decoded.hexAddress) : from).toLowerCase();
+    return isDefined(chainId) ? `${format.uInt(chainId)}:${hexAddress}` : hexAddress;
   }
 
-  async _getNextNonce(from) {
-    const key = this._nonceKey(from);
+  async _getNextNonce(from, chainId) {
+    const key = this._nonceKey(from, chainId);
     let _nonce = this.accountNextNonces[key];
     if (_nonce === undefined) {
       const rpcFrom = this.conflux._formatAddress(from, this._effectiveNetworkId());
