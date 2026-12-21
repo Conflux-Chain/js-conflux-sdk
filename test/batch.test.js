@@ -446,6 +446,179 @@ describe('BatchRequester EIP-1559 fee handling', () => {
     expect(decoded.type).toEqual(CONST.TRANSACTION_TYPE_LEGACY);
     expect(decoded.gasPrice).toEqual(NETWORK_GAS_PRICE);
   });
+
+  test('throws when getBlockByEpochNumber returns null', async () => {
+    const { mockConflux, mockAccount } = createMockBatchConflux();
+    mockConflux.cfx.getBlockByEpochNumber.mockResolvedValue(null);
+    const batch = new BatchRequester(mockConflux);
+
+    batch.addTransaction({
+      from: mockAccount.address,
+      to: targetAddress,
+      value: 1,
+      epochHeight: 205,
+      maxPriorityFeePerGas: BigInt('1000000000'),
+    });
+
+    await expect(batch.execute()).rejects.toThrow('Block not found for epoch 205');
+  });
+
+  test('rejects explicit non-1559 type combined with maxFeePerGas or maxPriorityFeePerGas', async () => {
+    const { mockConflux, mockAccount } = createMockBatchConflux();
+
+    for (const tx of [
+      { from: mockAccount.address, to: targetAddress, value: 1, type: 0, maxFeePerGas: BigInt('2000000000') },
+      { from: mockAccount.address, to: targetAddress, value: 1, type: '0x0', maxPriorityFeePerGas: BigInt('1000000000') },
+      { from: mockAccount.address, to: targetAddress, value: 1, type: 1, maxFeePerGas: BigInt('2000000000') },
+      { from: mockAccount.address, to: targetAddress, value: 1, type: '0x1', maxPriorityFeePerGas: BigInt(0) },
+    ]) {
+      const batch = new BatchRequester(mockConflux);
+      batch.addTransaction(tx);
+      // eslint-disable-next-line no-await-in-loop
+      await expect(batch.execute()).rejects.toThrow('`maxFeePerGas` and `maxPriorityFeePerGas` should not be set for non-EIP-1559 transaction');
+    }
+  });
+
+  test('clears null fee fields and null type before local signing', async () => {
+    const { mockConflux, mockAccount, batchSpy } = createMockBatchConflux();
+    const batch = new BatchRequester(mockConflux);
+
+    batch.addTransaction({
+      from: mockAccount.address,
+      to: targetAddress,
+      value: 1,
+      type: null,
+      gasPrice: null,
+      maxFeePerGas: null,
+      maxPriorityFeePerGas: null,
+    });
+
+    await batch.execute();
+
+    const sentReq = batchSpy.mock.calls[0][0][0];
+    expect(sentReq.method).toEqual('cfx_sendRawTransaction');
+    const decoded = Transaction.decodeRaw(sentReq.params[0]);
+    expect(decoded.type).toEqual(CONST.TRANSACTION_TYPE_LEGACY);
+    expect(decoded.gasPrice).toEqual(NETWORK_GAS_PRICE);
+  });
+
+  test('formats remotely-signed transactions as JSON-RPC hex strings and preserves extra params', async () => {
+    const { mockConflux, batchSpy } = createMockBatchConflux();
+    const remoteFrom = 'cfxtest:aak2rra2njvd77ezwjvx04kkds9fzagfe6d5r8e957';
+    const batch = new BatchRequester(mockConflux);
+
+    batch.add({
+      request: {
+        method: 'cfx_sendTransaction',
+        params: [
+          {
+            from: remoteFrom,
+            to: targetAddress,
+            value: 1,
+            type: '0x0',
+          },
+          'remote-password-0',
+        ],
+      },
+    });
+    batch.add({
+      request: {
+        method: 'cfx_sendTransaction',
+        params: [
+          {
+            from: remoteFrom,
+            to: targetAddress,
+            value: 2,
+            type: '0x1',
+            accessList: [{ address: targetAddress, storageKeys: [STORAGE_KEY] }],
+          },
+          'remote-password-1',
+        ],
+      },
+    });
+    batch.add({
+      request: {
+        method: 'cfx_sendTransaction',
+        params: [
+          {
+            from: remoteFrom,
+            to: targetAddress,
+            value: 3,
+            maxFeePerGas: BigInt('5000000000'),
+          },
+          'remote-password-2',
+        ],
+      },
+    });
+
+    await batch.execute();
+
+    const sentReqs = batchSpy.mock.calls[0][0];
+    expect(() => JSON.stringify(sentReqs)).not.toThrow();
+
+    expect(sentReqs[0].method).toEqual('cfx_sendTransaction');
+    expect(sentReqs[0].params[1]).toEqual('remote-password-0');
+    expect(sentReqs[0].params[0].type).toEqual('0x0');
+    expect(sentReqs[0].params[0].gasPrice).toEqual(format.bigUIntHex(NETWORK_GAS_PRICE));
+    expect(sentReqs[0].params[0].gas).toEqual('0x5208');
+    expect(sentReqs[0].params[0].storageLimit).toEqual('0x0');
+    expect(sentReqs[0].params[0].epochHeight).toEqual('0x64');
+    expect(sentReqs[0].params[0].chainId).toEqual('0x1');
+
+    expect(sentReqs[1].method).toEqual('cfx_sendTransaction');
+    expect(sentReqs[1].params[1]).toEqual('remote-password-1');
+    expect(sentReqs[1].params[0].type).toEqual('0x1');
+    expect(sentReqs[1].params[0].gasPrice).toEqual(format.bigUIntHex(NETWORK_GAS_PRICE));
+
+    expect(sentReqs[2].method).toEqual('cfx_sendTransaction');
+    expect(sentReqs[2].params[1]).toEqual('remote-password-2');
+    expect(sentReqs[2].params[0].type).toEqual('0x2');
+    expect(sentReqs[2].params[0].maxFeePerGas).toEqual(format.bigUIntHex(BigInt('5000000000')));
+    expect(sentReqs[2].params[0].maxPriorityFeePerGas).toEqual(format.bigUIntHex(PRIORITY_FEE));
+    expect(sentReqs[2].params[0].gasPrice).toBeUndefined();
+  });
+
+  test('pre-fetches distinct epochs concurrently with deduplication for tip-only 1559 transactions', async () => {
+    const { mockConflux, mockAccount, batchSpy } = createMockBatchConflux();
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const requestedEpochs = [];
+
+    mockConflux.cfx.getBlockByEpochNumber.mockImplementation(async epoch => {
+      requestedEpochs.push(epoch);
+      inFlight += 1;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      await new Promise(resolve => setTimeout(resolve, 10));
+      inFlight -= 1;
+      return { baseFeePerGas: BigInt(epoch) * BigInt('1000000000') };
+    });
+
+    const batch = new BatchRequester(mockConflux);
+    for (const epochHeight of [101, 102, 101, 103, 104]) {
+      batch.addTransaction({
+        from: mockAccount.address,
+        to: targetAddress,
+        value: 1,
+        epochHeight,
+        maxPriorityFeePerGas: PRIORITY_FEE,
+      });
+    }
+
+    await batch.execute();
+
+    expect(requestedEpochs).toEqual([101, 102, 103, 104]);
+    expect(maxInFlight).toBeGreaterThan(1);
+
+    const sentReqs = batchSpy.mock.calls[0][0];
+    const nonces = sentReqs.map(req => Transaction.decodeRaw(req.params[0]).nonce);
+    expect(nonces).toEqual([BigInt(0), BigInt(1), BigInt(2), BigInt(3), BigInt(4)]);
+    expect(Transaction.decodeRaw(sentReqs[0].params[0]).maxFeePerGas).toEqual(
+      PRIORITY_FEE + BigInt(101) * BigInt('1000000000') * BigInt(2),
+    );
+    expect(Transaction.decodeRaw(sentReqs[1].params[0]).maxFeePerGas).toEqual(
+      PRIORITY_FEE + BigInt(102) * BigInt('1000000000') * BigInt(2),
+    );
+  });
 });
 
 describe('BatchRequester local signing parameter stripping', () => {

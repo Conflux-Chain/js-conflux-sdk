@@ -11,6 +11,7 @@ const {
 
 const SEND_TX_METHOD = 'cfx_sendTransaction';
 const SEND_RAW_TX_METHOD = 'cfx_sendRawTransaction';
+const BASE_FEE_FETCH_CONCURRENCY = 8;
 
 class BatchRequester {
   /**
@@ -83,19 +84,18 @@ class BatchRequester {
     for (let i = 0; i < this.requests.length; i++) {
       const req = this.requests[i];
 
-      if (
-        req.method === SEND_TX_METHOD
-        && req.params[0]
-        && req.params[0].from
-        && this.conflux.wallet.has(req.params[0].from)
-      ) {
-        // sign transaction
-        const from = req.params[0].from;
-        const account = await this.conflux.wallet.get(`${from}`);
-        const signedTx = await account.signTransaction(req.params[0]);
-        // change method to cfx_sendRawTransaction
-        req.method = SEND_RAW_TX_METHOD;
-        req.params = [signedTx.serialize()];
+      if (req.method === SEND_TX_METHOD && req.params[0]) {
+        if (req.params[0].from && this.conflux.wallet.has(req.params[0].from)) {
+          // sign transaction
+          const from = req.params[0].from;
+          const account = await this.conflux.wallet.get(`${from}`);
+          const signedTx = await account.signTransaction(req.params[0]);
+          // change method to cfx_sendRawTransaction
+          req.method = SEND_RAW_TX_METHOD;
+          req.params = [signedTx.serialize()];
+        } else {
+          req.params[0] = this.conflux._formatCallTx(req.params[0]);
+        }
       }
 
       _requests[i] = req;
@@ -140,40 +140,48 @@ class BatchRequester {
   }
 
   async _prepareTxCommonInfo() {
-    let commonEpochHeight;
-    let commonGasPrice;
-    let commonMaxPriorityFeePerGas;
-    const baseFeeByEpoch = new Map();
+    let epochHeightPromise;
+    let gasPricePromise;
+    let maxPriorityFeePromise;
+    const baseFeePromises = new Map();
 
-    const getEpochHeight = async () => {
-      if (commonEpochHeight === undefined) {
-        commonEpochHeight = await this.conflux.cfx.epochNumber();
+    const getEpochHeight = () => {
+      if (!epochHeightPromise) {
+        epochHeightPromise = this.conflux.cfx.epochNumber();
       }
-      return commonEpochHeight;
+      return epochHeightPromise;
     };
 
-    const getGasPrice = async () => {
-      if (commonGasPrice === undefined) {
-        commonGasPrice = await this.conflux.cfx.gasPrice();
+    const getGasPrice = () => {
+      if (!gasPricePromise) {
+        gasPricePromise = this.conflux.cfx.gasPrice();
       }
-      return commonGasPrice;
+      return gasPricePromise;
     };
 
-    const getMaxPriorityFeePerGas = async () => {
-      if (commonMaxPriorityFeePerGas === undefined) {
-        commonMaxPriorityFeePerGas = await this.conflux.cfx.maxPriorityFeePerGas();
+    const getMaxPriorityFeePerGas = () => {
+      if (!maxPriorityFeePromise) {
+        maxPriorityFeePromise = this.conflux.cfx.maxPriorityFeePerGas();
       }
-      return commonMaxPriorityFeePerGas;
+      return maxPriorityFeePromise;
     };
 
-    const getBaseFeePerGas = async epochHeight => {
+    const getBaseFeePerGas = epochHeight => {
       const key = String(epochHeight);
-      if (!baseFeeByEpoch.has(key)) {
-        const block = await this.conflux.cfx.getBlockByEpochNumber(epochHeight, false);
-        baseFeeByEpoch.set(key, block ? block.baseFeePerGas : undefined);
+      if (!baseFeePromises.has(key)) {
+        const promise = this.conflux.cfx.getBlockByEpochNumber(epochHeight, false).then(block => {
+          if (!block) {
+            throw new Error(`Block not found for epoch ${epochHeight}`);
+          }
+          return block.baseFeePerGas;
+        });
+        baseFeePromises.set(key, promise);
       }
-      return baseFeeByEpoch.get(key);
+      return baseFeePromises.get(key);
     };
+
+    const txEntries = [];
+    let needsEpochHeight = false;
 
     // eslint-disable-next-line no-plusplus
     for (let i = 0; i < this.requests.length; i++) {
@@ -187,7 +195,7 @@ class BatchRequester {
         }
 
         if (!isDefined(tx.epochHeight)) {
-          tx.epochHeight = await getEpochHeight();
+          needsEpochHeight = true;
         }
 
         normalizeTxType(tx);
@@ -196,19 +204,68 @@ class BatchRequester {
         const isEip1559 = tx.type === CONST.TRANSACTION_TYPE_EIP1559
           || (!isDefined(tx.type) && (hasMaxFee || hasMaxPriority));
 
-        if (isEip1559) {
-          if (hasGasPrice) {
-            throw new Error('`gasPrice` should not be set for EIP-1559 transaction');
-          }
-          if (tx.gasPrice === null) {
-            tx.gasPrice = undefined;
-          }
-          tx.type = CONST.TRANSACTION_TYPE_EIP1559;
-          await populateEip1559Fees(tx, {
-            getMaxPriorityFeePerGas,
-            getBaseFeePerGas: () => getBaseFeePerGas(tx.epochHeight),
-          });
-        } else if (!isDefined(tx.gasPrice)) {
+        if (isEip1559 && hasGasPrice) {
+          throw new Error('`gasPrice` should not be set for EIP-1559 transaction');
+        }
+
+        txEntries.push({ tx, isEip1559, hasMaxFee });
+      }
+    }
+
+    if (needsEpochHeight) {
+      const commonEpochHeight = await getEpochHeight();
+      for (const { tx } of txEntries) {
+        if (!isDefined(tx.epochHeight)) {
+          tx.epochHeight = commonEpochHeight;
+        }
+      }
+    }
+
+    const epochsToFetch = [];
+    const seenEpochs = new Set();
+    for (const { tx, isEip1559, hasMaxFee } of txEntries) {
+      if (isEip1559 && !hasMaxFee) {
+        const key = String(tx.epochHeight);
+        if (!seenEpochs.has(key)) {
+          seenEpochs.add(key);
+          epochsToFetch.push(tx.epochHeight);
+        }
+      }
+    }
+
+    if (epochsToFetch.length > 0) {
+      let nextIndex = 0;
+      const workerCount = Math.min(BASE_FEE_FETCH_CONCURRENCY, epochsToFetch.length);
+      await Promise.all(Array.from({ length: workerCount }, async () => {
+        while (nextIndex < epochsToFetch.length) {
+          const epoch = epochsToFetch[nextIndex];
+          nextIndex += 1;
+          // eslint-disable-next-line no-await-in-loop
+          await getBaseFeePerGas(epoch);
+        }
+      }));
+    }
+
+    for (const { tx, isEip1559 } of txEntries) {
+      if (isEip1559) {
+        if (tx.gasPrice === null) {
+          delete tx.gasPrice;
+        }
+        tx.type = CONST.TRANSACTION_TYPE_EIP1559;
+        // eslint-disable-next-line no-await-in-loop
+        await populateEip1559Fees(tx, {
+          getMaxPriorityFeePerGas,
+          getBaseFeePerGas: () => getBaseFeePerGas(tx.epochHeight),
+        });
+      } else {
+        if (tx.maxFeePerGas === null) {
+          delete tx.maxFeePerGas;
+        }
+        if (tx.maxPriorityFeePerGas === null) {
+          delete tx.maxPriorityFeePerGas;
+        }
+        if (!isDefined(tx.gasPrice)) {
+          // eslint-disable-next-line no-await-in-loop
           tx.gasPrice = await getGasPrice();
         }
       }
@@ -261,16 +318,6 @@ class BatchRequester {
     nonce = format.bigUInt(nonce);
 
     return this.accountUsedNonces[from] && this.accountUsedNonces[from][nonce];
-  }
-
-  async _getTxCommonInfo() {
-    const epochHeight = await this.conflux.cfx.epochNumber();
-    const gasPrice = await this.conflux.cfx.gasPrice();
-    return {
-      epochHeight,
-      gasPrice,
-      chainId: this.conflux.networkId,
-    };
   }
 
   async _getNextNonce(from) {

@@ -504,6 +504,9 @@ class CFX extends RPCMethodFactory {
         options.type = CONST.TRANSACTION_TYPE_EIP1559;
       } else {
         const block = await this.getBlockByEpochNumber(options.epochHeight, false);
+        if (!block) {
+          throw new Error(`Block not found for epoch ${options.epochHeight}`);
+        }
         baseFeePerGas = block.baseFeePerGas;
         hasFetchedBaseFee = true;
 
@@ -545,8 +548,8 @@ class CFX extends RPCMethodFactory {
           options.gasPrice = defaultGasPrice;
         }
       }
-      options.maxFeePerGas = undefined;
-      options.maxPriorityFeePerGas = undefined;
+      delete options.maxFeePerGas;
+      delete options.maxPriorityFeePerGas;
     }
     // auto fill maxPriorityFeePerGas and maxFeePerGas
     if (options.type === CONST.TRANSACTION_TYPE_EIP1559) {
@@ -554,9 +557,9 @@ class CFX extends RPCMethodFactory {
         const fee = format.bigUInt(options.gasPrice);
         options.maxFeePerGas = fee;
         options.maxPriorityFeePerGas = fee;
-        options.gasPrice = undefined;
+        delete options.gasPrice;
       } else if (options.gasPrice === null) {
-        options.gasPrice = undefined;
+        delete options.gasPrice;
       }
 
       await populateEip1559Fees(options, {
@@ -564,6 +567,9 @@ class CFX extends RPCMethodFactory {
         getBaseFeePerGas: async () => {
           if (!hasFetchedBaseFee) {
             const block = await this.getBlockByEpochNumber(options.epochHeight, false);
+            if (!block) {
+              throw new Error(`Block not found for epoch ${options.epochHeight}`);
+            }
             baseFeePerGas = block.baseFeePerGas;
             hasFetchedBaseFee = true;
           }

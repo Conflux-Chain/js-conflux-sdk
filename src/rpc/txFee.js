@@ -1,3 +1,4 @@
+const CONST = require('../CONST');
 const format = require('../util/format');
 
 function isDefined(value) {
@@ -7,6 +8,8 @@ function isDefined(value) {
 function normalizeTxType(tx) {
   if (isDefined(tx.type)) {
     tx.type = format.uInt(tx.type);
+  } else if (tx.type === null) {
+    delete tx.type;
   }
   return tx.type;
 }
@@ -17,6 +20,9 @@ function validateFeeFields(tx) {
   const hasMaxPriority = isDefined(tx.maxPriorityFeePerGas);
   if (hasGasPrice && (hasMaxFee || hasMaxPriority)) {
     throw new Error('`gasPrice` should not be set with `maxFeePerGas` or `maxPriorityFeePerGas`');
+  }
+  if (isDefined(tx.type) && format.uInt(tx.type) !== CONST.TRANSACTION_TYPE_EIP1559 && (hasMaxFee || hasMaxPriority)) {
+    throw new Error('`maxFeePerGas` and `maxPriorityFeePerGas` should not be set for non-EIP-1559 transaction');
   }
   return {
     hasGasPrice,

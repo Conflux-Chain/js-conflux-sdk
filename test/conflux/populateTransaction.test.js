@@ -184,4 +184,67 @@ describe('CFX.populateTransaction EIP-1559 fee normalization', () => {
     expect(populated.type).toEqual(CONST.TRANSACTION_TYPE_LEGACY);
     expect(populated.gasPrice).toEqual(BigInt('3000000000'));
   });
+
+  test('throws when getBlockByEpochNumber returns null', async () => {
+    const conflux = createMockConflux();
+    conflux.cfx.getBlockByEpochNumber.mockResolvedValue(null);
+
+    await expect(conflux.cfx.populateTransaction({
+      from: FROM,
+      to: TO,
+      value: 1,
+    })).rejects.toThrow('Block not found for epoch 100');
+
+    await expect(conflux.cfx.populateTransaction({
+      from: FROM,
+      to: TO,
+      value: 1,
+      epochHeight: 123,
+      type: 2,
+      maxPriorityFeePerGas: BigInt('1000000000'),
+    })).rejects.toThrow('Block not found for epoch 123');
+  });
+
+  test('rejects explicit non-1559 type combined with maxFeePerGas or maxPriorityFeePerGas', async () => {
+    const conflux = createMockConflux();
+
+    for (const tx of [
+      { type: 0, maxFeePerGas: BigInt('2000000000') },
+      { type: '0x0', maxPriorityFeePerGas: BigInt('1000000000') },
+      { type: 1, maxFeePerGas: BigInt('2000000000') },
+      { type: '0x1', maxPriorityFeePerGas: BigInt(0) },
+    ]) {
+      // eslint-disable-next-line no-await-in-loop
+      await expect(conflux.cfx.populateTransaction({
+        from: FROM,
+        to: TO,
+        value: 1,
+        ...tx,
+      })).rejects.toThrow('`maxFeePerGas` and `maxPriorityFeePerGas` should not be set for non-EIP-1559 transaction');
+    }
+  });
+
+  test('normalizes null type and fee fields cleanly for signing', async () => {
+    const conflux = createMockConflux();
+    conflux.cfx.getBlockByEpochNumber.mockResolvedValue({ baseFeePerGas: null });
+    jest.spyOn(conflux.cfx, 'gasPrice').mockResolvedValue(BigInt('3000000000'));
+    const account = conflux.wallet.addPrivateKey('0x7d2fb0bafa614aa26c1776b7dc2f79e1d0598aeaf57c6e526c35e9e427ac823f');
+
+    const populated = await conflux.cfx.populateTransaction({
+      from: account.address,
+      to: TO,
+      value: 1,
+      type: null,
+      gasPrice: null,
+      maxFeePerGas: null,
+      maxPriorityFeePerGas: null,
+    });
+
+    expect(populated.type).toEqual(CONST.TRANSACTION_TYPE_LEGACY);
+    expect(populated.gasPrice).toEqual(BigInt('3000000000'));
+    expect(populated.maxFeePerGas).toBeUndefined();
+    expect(populated.maxPriorityFeePerGas).toBeUndefined();
+    const signed = await account.signTransaction(populated);
+    expect(signed.serialize()).toMatch(/^0x/);
+  });
 });
