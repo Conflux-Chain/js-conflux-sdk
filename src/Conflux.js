@@ -172,7 +172,7 @@ class Conflux {
             txsToCheck[txsToCheck.length - 1] = txSnapshot;
             req = { ...req, params: [txSnapshot, ...req.params.slice(1)] };
           }
-          const status = await getCheckedStatus(this, txsToCheck, { requireNetworkId: hasExpected });
+          const status = await getCheckedStatus(this, txsToCheck, { requireNetworkId: hasExpected, formatTxs: [] });
           networkId = status.networkId;
         }
       } else {
@@ -195,6 +195,11 @@ class Conflux {
         );
         const { _expectedNetworkId, ...cleanReq } = req;
         req = cleanReq;
+      }
+
+      if (hasTxParam && req.params[0] && typeof req.params[0] === 'object' && '_argNetworkIds' in req.params[0]) {
+        const { _argNetworkIds, ...cleanTx } = req.params[0];
+        req = { ...req, params: [cleanTx, ...req.params.slice(1)] };
       }
     }
     if (this.provider.request) {

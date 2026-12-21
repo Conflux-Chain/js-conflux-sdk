@@ -255,7 +255,7 @@ function assertTxChainId(tx, chainId) {
  * @param {object[]} txs
  * @return {Promise<object>} status
  */
-async function getCheckedStatus(conflux, txs, { requireChainId = false, requireNetworkId = false } = {}) {
+async function getCheckedStatus(conflux, txs, { requireChainId = false, requireNetworkId = false, formatTxs = txs } = {}) {
   const status = await conflux.cfx.getStatus();
   const hasNetworkId = status && status.networkId !== undefined && status.networkId !== null;
   if (requireNetworkId) {
@@ -265,7 +265,10 @@ async function getCheckedStatus(conflux, txs, { requireChainId = false, requireN
     if (hasTxNetworkPrefix(tx)) {
       assert(hasNetworkId, 'can not check the addresses, because the RPC does not return its networkId');
       assertTxNetworkId(tx, status.networkId);
-    } else if (needsNetworkToFormat(conflux, tx)) {
+    }
+  });
+  formatTxs.forEach(tx => {
+    if (needsNetworkToFormat(conflux, tx)) {
       assert(hasNetworkId, 'can not format the addresses, because the RPC does not return its networkId');
     }
   });

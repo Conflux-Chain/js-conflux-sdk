@@ -1,4 +1,5 @@
 const Transaction = require('../../Transaction');
+const { snapshotTxOptions } = require('../../rpc/txNetwork');
 
 /**
  * @typedef { import('../../Transaction').TransactionMeta } TransactionMeta
@@ -6,21 +7,24 @@ const Transaction = require('../../Transaction');
 
 class MethodTransaction extends Transaction {
   constructor(options, method, argNetworkIds = []) {
-    super(options);
+    super(argNetworkIds.length > 0 ? { ...options, _argNetworkIds: argNetworkIds } : options);
     Reflect.defineProperty(this, 'method', { value: method }); // XXX: use defineProperty to avoid from JSON.stringify
-    if (argNetworkIds.length > 0) {
-      Reflect.defineProperty(this, '_argNetworkIds', { value: [...argNetworkIds] });
-    }
   }
 
   /**
-   * Merge caller transaction options while preserving non-enumerable argument network constraints.
+   * Merge caller transaction options while preserving or updating argument network constraints.
    * @private
    */
   _mergeOptions(options) {
-    const merged = { ...this, ...options };
-    if (this._argNetworkIds && this._argNetworkIds.length > 0) {
-      Reflect.defineProperty(merged, '_argNetworkIds', { value: [...this._argNetworkIds] });
+    const merged = { ...this, ...snapshotTxOptions(options) };
+    if (options && 'data' in options && merged.data !== this.data) {
+      if (Array.isArray(options._argNetworkIds) && options._argNetworkIds.length > 0) {
+        merged._argNetworkIds = [...options._argNetworkIds];
+      } else {
+        delete merged._argNetworkIds;
+      }
+    } else if (Array.isArray(merged._argNetworkIds)) {
+      merged._argNetworkIds = [...merged._argNetworkIds];
     }
     return merged;
   }

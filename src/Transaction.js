@@ -179,7 +179,7 @@ class Transaction {
     this.maxPriorityFeePerGas = maxPriorityFeePerGas;
     this.maxFeePerGas = maxFeePerGas;
     if (Array.isArray(_argNetworkIds) && _argNetworkIds.length > 0) {
-      Reflect.defineProperty(this, '_argNetworkIds', { value: [..._argNetworkIds] });
+      this._argNetworkIds = [..._argNetworkIds];
     }
   }
 
@@ -211,6 +211,8 @@ class Transaction {
     if (this.chainId === undefined || this.chainId === null) {
       throw new Error('`chainId` is required to sign a transaction');
     }
+    const expectedChainId = format.uInt(this.chainId);
+    addressUtil.assertNetworkId(this.from, expectedChainId, '`from` address\'s networkId does not match transaction chainId');
     const privateKeyBuffer = format.hexBuffer(privateKey);
     const { r, s, v } = ecdsaSign(keccak256(this.encode(false)), privateKeyBuffer);
     this.r = format.hex(r);

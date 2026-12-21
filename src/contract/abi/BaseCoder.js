@@ -29,8 +29,12 @@ class BaseCoder {
     return this.encode(value);
   }
 
-  decodeTopic(hex) {
+  decodeTopic(hex, options) {
     const stream = new HexStream(hex);
+    if (options && typeof options === 'object' && 'networkId' in options) {
+      stream._hasNetworkId = true;
+      stream._networkId = options.networkId;
+    }
     return this.decode(stream);
   }
 }

@@ -33,8 +33,9 @@ class AccessList {
    * @param {object[]|array[]} entries
    */
   constructor(entries = []) {
+    const source = entries instanceof AccessList ? entries.entries : entries;
     // initiate AccessListEntry, the array of the caller is not modified
-    this.entries = entries.map(entry => {
+    this.entries = source.map(entry => {
       if (entry instanceof AccessListEntry) {
         return new AccessListEntry(entry.address, entry.storageKeys, entry.networkId); // don't share the entry of the caller
       }

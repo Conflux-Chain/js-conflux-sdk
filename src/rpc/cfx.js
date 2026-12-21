@@ -456,8 +456,8 @@ class CFX extends RPCMethodFactory {
       if ((this.conflux.useHexAddressInParameter && hasTxNetworkPrefix(tx)) || hasArgNetIds) {
         request._expectedNetworkId = this.conflux.networkId;
       }
-      // keep the original addresses, so the batch and conflux.request can still validate them
-      Object.defineProperty(request, 'txAddresses', { value: tx });
+      // keep an independent copy of the original addresses, so mutating it can not affect buildRequest
+      Object.defineProperty(request, 'txAddresses', { value: snapshotTxOptions(tx) });
       result.request = request;
       return result;
     }
@@ -466,6 +466,7 @@ class CFX extends RPCMethodFactory {
     // Non-address fields and Buffer addresses are normalized to JSON-safe RPC strings while preserving
     // base32 prefixes (and encoded argument network constraints) for later validation.
     // `_deferredFormat` is enumerable so the readiness check survives object spread and JSON round-trips.
+    // The raw snapshot `tx` stays private to `buildRequest`; validation receives a separate copy.
     const deferredTx = cfxFormat.deferredCallTx(tx);
     if (Array.isArray(tx._argNetworkIds) && tx._argNetworkIds.length > 0) {
       deferredTx._argNetworkIds = [...tx._argNetworkIds];
@@ -480,13 +481,11 @@ class CFX extends RPCMethodFactory {
     };
     Object.defineProperty(request, 'deferredFormat', {
       value: {
-        txAddresses: tx,
+        txAddresses: snapshotTxOptions(tx),
         format: buildRequest,
       },
     });
     result.request = request;
-    result.txAddresses = tx;
-    result.formatRequest = buildRequest;
     return result;
   }
 
@@ -568,6 +567,12 @@ class CFX extends RPCMethodFactory {
     };
 
     assertTxNetworkId(addresses, networkId);
+    // Validate the sender format up front (deferring only network-dependent conversion when networkId is unset)
+    // so an invalid sender fails before any RPC reads or option mutations.
+    const preformattedFrom = isDefined(networkId) ? this._formatAddress(from, networkId) : undefined;
+    if (!isDefined(networkId) && !hasTxNetworkPrefix({ from })) {
+      format.hexAddress(from);
+    }
 
     if (options.chainId === undefined) {
       options.chainId = isDefined(networkId) ? networkId : (await getStatus()).chainId;
@@ -621,7 +626,8 @@ class CFX extends RPCMethodFactory {
         storageLimit = CONST.TRANSACTION_STORAGE_LIMIT;
       } else {
         const { gasUsed, storageCollateralized } = await readRPC(() => {
-          const estimateTx = { ...options, from: this._formatAddress(from, resolvedNetworkId) };
+          const estimateTx = snapshotTxOptions(options);
+          estimateTx.from = this._formatAddress(from, resolvedNetworkId);
           return isDefined(resolvedNetworkId) && !isDefined(networkId)
             ? this._estimateGasAndCollateral(estimateTx, undefined, resolvedNetworkId)
             : this.estimateGasAndCollateral(estimateTx);
@@ -677,7 +683,7 @@ class CFX extends RPCMethodFactory {
         resolvedNetworkId = options.chainId;
       }
     }
-    options.from = this._formatAddress(from, resolvedNetworkId);
+    options.from = isDefined(networkId) ? preformattedFrom : this._formatAddress(from, resolvedNetworkId);
 
     return options;
   }

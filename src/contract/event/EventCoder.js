@@ -112,7 +112,7 @@ class EventCoder {
    * > console.log(result.number) // `number` a field name in abi
    10n
    */
-  decodeLog({ topics, data }) {
+  decodeLog({ topics, data }, options) {
     assert(this.anonymous || topics[0] === this.signature, {
       message: 'decodeLog unexpected topic',
       expect: this.signature,
@@ -121,6 +121,11 @@ class EventCoder {
     });
 
     const stream = new HexStream(data || '0x');
+    const hasNetworkOption = Boolean(options && typeof options === 'object' && 'networkId' in options);
+    if (hasNetworkOption) {
+      stream._hasNetworkId = true;
+      stream._networkId = options.networkId;
+    }
     const notIndexedNamedTuple = this.dataCoder.decode(stream);
     assert(stream.eof(), {
       message: 'hex length too large',
@@ -135,7 +140,7 @@ class EventCoder {
       if (component.indexed) {
         const coder = this.inputCoders[index];
         const topic = topics[offset++]; // eslint-disable-line no-plusplus
-        return coder.decodeTopic(topic);
+        return coder.decodeTopic(topic, hasNetworkOption ? options : undefined);
       } else {
         const dataIndex = notIndexedOffset++; // eslint-disable-line no-plusplus
         return notIndexedNamedTuple[component.name || dataIndex];

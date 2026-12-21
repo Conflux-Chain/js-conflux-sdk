@@ -6,20 +6,22 @@ class LogFilter {
   }
 
   async getLogs(options = {}) {
+    const networkId = this.event.conflux.networkId;
     const logs = await this.event.conflux.cfx.getLogs({ ...this, ...options });
 
     logs.forEach(log => {
-      log.arguments = this.event.decodeLog(log);
+      log.arguments = this.event.decodeLog(log, { networkId });
     });
 
     return logs;
   }
 
   async subscribeLogs(options = {}) {
+    const networkId = this.event.conflux.networkId;
     const subscription = await this.event.conflux.subscribeLogs({ ...this, ...options });
 
     subscription.on('data', log => {
-      log.arguments = this.event.decodeLog(log);
+      log.arguments = this.event.decodeLog(log, { networkId });
     });
 
     return subscription;
