@@ -67,6 +67,10 @@ function assertDecodeLength(length, stream, coder) {
     coder,
   });
 
+  if (coder.size !== undefined) {
+    return; // the size is defined by the abi, and its items are already counted by the enclosing dynamic array
+  }
+
   stream.zeroWidthItems += length * zeroWidthItems(coder.coder);
   assert(stream.zeroWidthItems <= MAX_DECODE_ZERO_WIDTH_ITEMS, {
     message: 'zero-width array items exceed max decode limit',

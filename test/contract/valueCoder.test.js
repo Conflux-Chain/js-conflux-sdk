@@ -325,7 +325,8 @@ describe('array', () => {
 
     test('zero-width items of nested static arrays', () => {
       expect(() => decode({ type: 'tuple[1000][]', components }, [100000])).toThrow(message);
-      expect(decode({ type: 'tuple[1000][]', components }, [2])).toHaveLength(2);
+      expect(decode({ type: 'tuple[1000][]', components }, [65])).toHaveLength(65);
+      expect(() => decode({ type: 'tuple[1000][]', components }, [66])).toThrow(message);
       expect(() => decode({ type: '[1000][]' }, [100000])).toThrow(message);
     });
 
