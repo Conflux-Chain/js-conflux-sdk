@@ -162,6 +162,24 @@ describe('CFX.populateTransaction EIP-1559 fee normalization', () => {
     expect(populated.maxPriorityFeePerGas).toEqual(BigInt('3000000000'));
   });
 
+  test('selects EIP-1559 when baseFeePerGas is 0n and type/fees are omitted', async () => {
+    const conflux = createMockConflux();
+    conflux.cfx.getBlockByEpochNumber.mockResolvedValue({ baseFeePerGas: BigInt(0) });
+    const gasPriceSpy = jest.spyOn(conflux.cfx, 'gasPrice').mockResolvedValue(BigInt('50000000000'));
+
+    const populated = await conflux.cfx.populateTransaction({
+      from: FROM,
+      to: TO,
+      value: 1,
+    });
+
+    expect(populated.type).toEqual(CONST.TRANSACTION_TYPE_EIP1559);
+    expect(populated.maxPriorityFeePerGas).toEqual(BigInt('1000000000'));
+    expect(populated.maxFeePerGas).toEqual(BigInt('1000000000'));
+    expect(populated.gasPrice).toBeUndefined();
+    expect(gasPriceSpy).not.toHaveBeenCalled();
+  });
+
   test('normalizes hex type "0x2" identically to numeric type 2', async () => {
     const conflux = createMockConflux();
 

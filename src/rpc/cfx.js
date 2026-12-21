@@ -517,7 +517,7 @@ class CFX extends RPCMethodFactory {
       } else {
         const detectedBaseFee = await getBaseFeePerGas();
         const pre1559Type = options.accessList ? CONST.TRANSACTION_TYPE_EIP2930 : CONST.TRANSACTION_TYPE_LEGACY;
-        options.type = detectedBaseFee ? CONST.TRANSACTION_TYPE_EIP1559 : pre1559Type;
+        options.type = isDefined(detectedBaseFee) ? CONST.TRANSACTION_TYPE_EIP1559 : pre1559Type;
       }
     }
 
