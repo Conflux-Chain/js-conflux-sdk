@@ -4,7 +4,6 @@ const { awaitTimeout } = require('../util');
 
 // Events used by the provider itself or by EventEmitter, a remote frame must not be able to trigger them
 const RESERVED_EVENTS = new Set(['message', 'error', 'close', 'newListener', 'removeListener']);
-const MAX_ERROR_LOG_DATA_LENGTH = 256;
 
 /**
  * Websocket protocol json rpc provider.
@@ -30,24 +29,26 @@ class WebSocketProvider extends BaseProvider {
     this.websocketOptions = options;
 
     this.client = null;
+    this._pending = new Map();
 
     this.on('message', json => {
       let data;
       try {
         data = JSON.parse(json);
       } catch (e) {
-        let dataPreview;
+        let dataType = typeof json;
         let dataLength;
         if (typeof json === 'string') {
           dataLength = json.length;
-          dataPreview = json.length > MAX_ERROR_LOG_DATA_LENGTH
-            ? `${json.slice(0, MAX_ERROR_LOG_DATA_LENGTH)}...`
-            : json;
         } else if (json && typeof json.byteLength === 'number') {
+          dataType = 'binary';
           dataLength = json.byteLength;
-          dataPreview = `[Binary frame: ${json.byteLength} bytes]`;
         }
-        this.logger.error({ error: e, data: dataPreview, dataLength });
+        this.logger.error({
+          error: 'Failed to parse WebSocket JSON frame',
+          dataType,
+          dataLength,
+        });
         if (this.listenerCount('error') > 0) {
           this.emit('error', e);
         }
@@ -79,28 +80,57 @@ class WebSocketProvider extends BaseProvider {
       return;
     }
     const { id, params } = data;
-    const { subscription, result } = params && typeof params === 'object' ? params : {};
-    const event = id || subscription;
-    if (!event || (typeof event !== 'string' && typeof event !== 'number') || RESERVED_EVENTS.has(String(event))) {
+    if (id !== undefined && id !== null) {
+      const listeners = this._pending.get(id);
+      if (listeners) {
+        [...listeners].forEach(onData => onData(data));
+      }
       return;
     }
-    this.emit(event, id ? data : result);
+    const { subscription, result } = params && typeof params === 'object' ? params : {};
+    if (
+      !subscription
+      || (typeof subscription !== 'string' && typeof subscription !== 'number')
+      || RESERVED_EVENTS.has(String(subscription))
+    ) {
+      return;
+    }
+    this.emit(subscription, result);
   }
 
   _awaitId(id) {
     return new Promise((resolve, reject) => {
-      const onClose = (code, message) => {
-        this.removeAllListeners(id);
+      let onClose;
+      let onData;
+
+      const cleanup = () => {
+        const listeners = this._pending.get(id);
+        if (listeners) {
+          listeners.delete(onData);
+          if (listeners.size === 0) {
+            this._pending.delete(id);
+          }
+        }
+        this.removeListener('close', onClose);
+      };
+
+      onClose = (code, message) => {
+        cleanup();
         reject(new Error(message));
       };
 
-      const onData = data => {
-        this.removeListener('close', onClose);
+      onData = data => {
+        cleanup();
         resolve(data);
       };
 
       this.once('close', onClose);
-      this.once(id, onData);
+      let listeners = this._pending.get(id);
+      if (!listeners) {
+        listeners = new Set();
+        this._pending.set(id, listeners);
+      }
+      listeners.add(onData);
     });
   }
 

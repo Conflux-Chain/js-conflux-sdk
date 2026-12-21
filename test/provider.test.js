@@ -151,7 +151,7 @@ describe('WebSocketProvider malformed frames', () => {
         const req = JSON.parse(message.utf8Data);
         // Send malformed frames before the real JSON-RPC response
         connection.sendUTF('not json');
-        connection.sendUTF('x'.repeat(1024));
+        connection.sendUTF('{"method":"cfx_sendTransaction","params":[{}, "super-secret-password"');
         connection.sendUTF('null');
         connection.sendUTF(JSON.stringify({
           jsonrpc: '2.0',
@@ -177,11 +177,17 @@ describe('WebSocketProvider malformed frames', () => {
       const result = await provider.call('cfx_epochNumber');
       expect(result).toEqual('0x2a');
       expect(errorLogs.length).toEqual(2);
-      expect(errorLogs[0].data).toEqual('not json');
-      expect(errorLogs[0].dataLength).toEqual(8);
-      expect(errorLogs[1].dataLength).toEqual(1024);
-      expect(errorLogs[1].data.length).toEqual(259);
-      expect(errorLogs[1].data.endsWith('...')).toEqual(true);
+      expect(errorLogs[0]).toEqual({
+        error: 'Failed to parse WebSocket JSON frame',
+        dataType: 'string',
+        dataLength: 8,
+      });
+      expect(errorLogs[1]).toEqual({
+        error: 'Failed to parse WebSocket JSON frame',
+        dataType: 'string',
+        dataLength: 69,
+      });
+      expect(JSON.stringify(errorLogs)).not.toContain('super-secret-password');
     } finally {
       await provider.close();
       wsServer.shutDown();
@@ -222,6 +228,40 @@ describe('WebSocketProvider malformed frames', () => {
       expect(await provider.call('cfx_epochNumber')).toEqual('0x2a');
       expect(onSubscription).toHaveBeenCalledWith('event');
       expect(onClose).not.toHaveBeenCalled();
+    } finally {
+      await provider.close();
+      wsServer.shutDown();
+      await new Promise(resolve => httpServer.close(resolve));
+    }
+  });
+
+  test('resolves batch requests with reserved caller-supplied ids without triggering internal events', async () => {
+    const httpServer = http.createServer();
+    const wsServer = new WebSocketServer({ httpServer, autoAcceptConnections: true });
+    wsServer.on('connect', connection => {
+      connection.on('message', message => {
+        const payload = JSON.parse(message.utf8Data);
+        connection.sendUTF(JSON.stringify(
+          payload.map(item => ({ jsonrpc: '2.0', id: item.id, result: `ok:${item.id}` })),
+        ));
+      });
+    });
+    await new Promise(resolve => httpServer.listen(0, '127.0.0.1', resolve));
+
+    const provider = new WebSocketProvider({ url: `ws://127.0.0.1:${httpServer.address().port}`, timeout: 5000 });
+    const onClose = jest.fn();
+    const onError = jest.fn();
+    provider.on('close', onClose);
+    provider.on('error', onError);
+
+    try {
+      const results = await provider.batch([
+        { id: 'close', method: 'cfx_epochNumber', params: [] },
+        { id: 'error', method: 'cfx_epochNumber', params: [] },
+      ]);
+      expect(results).toEqual(['ok:close', 'ok:error']);
+      expect(onClose).not.toHaveBeenCalled();
+      expect(onError).not.toHaveBeenCalled();
     } finally {
       await provider.close();
       wsServer.shutDown();
