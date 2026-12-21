@@ -1,4 +1,6 @@
+const crypto = require('crypto');
 const lodash = require('lodash');
+const { syncScrypt: scrypt } = require('scrypt-js');
 const { format, sign, CONST } = require('../../src');
 
 const {
@@ -235,16 +237,72 @@ test('decrypt validates keystore V3 parameters and address consistency', () => {
   };
   expect(() => decrypt(mismatchedAddrKeystore, PASSWORD)).toThrow('Keystore address does not match decrypted private key');
 
-  // Accept Conflux 0x1-masked hex address and omitted address
+  // Accept Conflux 0x1-masked hex address and omitted/null/empty address
   const cfxAddrHex = privateKeyToAddress(format.hexBuffer(KEY)).toString('hex');
   expect(format.hex(decrypt({ ...keystore, address: cfxAddrHex }, PASSWORD))).toEqual(KEY);
   expect(format.hex(decrypt({ ...keystore, address: `0x${cfxAddrHex.toUpperCase()}` }, PASSWORD))).toEqual(KEY);
   const { address: _omitted, ...noAddressKeystore } = keystore;
   expect(format.hex(decrypt(noAddressKeystore, PASSWORD))).toEqual(KEY);
+  expect(format.hex(decrypt({ ...keystore, address: null }, PASSWORD))).toEqual(KEY);
+  expect(format.hex(decrypt({ ...keystore, address: '' }, PASSWORD))).toEqual(KEY);
+
+  // Reject non-string keystore.address
+  expect(() => decrypt({ ...keystore, address: 123 }, PASSWORD)).toThrow('Invalid keystore address');
+  expect(() => decrypt({ ...keystore, address: {} }, PASSWORD)).toThrow('Invalid keystore address');
+});
+
+function buildKeystore({
+  privateKeyHex = KEY,
+  password = PASSWORD,
+  n = 1024,
+  r = 8,
+  p = 1,
+  dklen = 32,
+  saltHex = '3ce2d51bed702f2f31545be66fa73d1467d24686059776430df9508407b74231',
+}) {
+  const privateKey = format.hexBuffer(privateKeyHex);
+  const salt = Buffer.from(saltHex, 'hex');
+  const iv = Buffer.from('a9a1f9565fd9831e669e8a9a0ec68818', 'hex');
+  const derived = scrypt(Buffer.from(password), salt, n, r, p, dklen);
+  const ciphertext = crypto.createCipheriv('aes-128-ctr', derived.slice(0, 16), iv).update(privateKey);
+  const mac = sign.keccak256(Buffer.concat([derived.slice(16, 32), ciphertext]));
+  const publicKey = privateKeyToPublicKey(privateKey);
+  const address = sign.keccak256(publicKey).slice(-20).toString('hex');
+
+  return {
+    version: 3,
+    id: 'db029583-f1bd-41cc-aeb5-b2ed5b33227b',
+    address,
+    crypto: {
+      ciphertext: ciphertext.toString('hex'),
+      cipherparams: { iv: iv.toString('hex') },
+      cipher: 'aes-128-ctr',
+      kdf: 'scrypt',
+      kdfparams: { dklen, salt: saltHex, n, r, p },
+      mac: mac.toString('hex'),
+    },
+  };
+}
+
+test('decrypt rejects weak scrypt parameters by default and allows opt-in via allowWeakKdf', () => {
+  const weakNKeystore = buildKeystore({ n: 2 });
+  expect(() => decrypt(weakNKeystore, PASSWORD)).toThrow(/allowWeakKdf/);
+  expect(format.hex(decrypt(weakNKeystore, PASSWORD, { allowWeakKdf: true }))).toEqual(KEY);
+
+  const emptySaltKeystore = buildKeystore({ n: 1024, saltHex: '' });
+  expect(() => decrypt(emptySaltKeystore, PASSWORD)).toThrow(/allowWeakKdf/);
+  expect(format.hex(decrypt(emptySaltKeystore, PASSWORD, { allowWeakKdf: true }))).toEqual(KEY);
+
+  const shortSaltKeystore = buildKeystore({ n: 1024, saltHex: '00112233445566778899aabbccddeeff'.slice(0, 30) });
+  expect(() => decrypt(shortSaltKeystore, PASSWORD)).toThrow(/allowWeakKdf/);
+  expect(format.hex(decrypt(shortSaltKeystore, PASSWORD, { allowWeakKdf: true }))).toEqual(KEY);
+
+  // Boundary: n = 1024 and 16-byte salt is accepted by default
+  const minValidKeystore = buildKeystore({ n: 1024, saltHex: '00112233445566778899aabbccddeeff' });
+  expect(format.hex(decrypt(minValidKeystore, PASSWORD))).toEqual(KEY);
 });
 
 test('decrypt falls back to bytewise constant-time comparison when crypto.timingSafeEqual is unavailable', () => {
-  const crypto = require('crypto'); // eslint-disable-line global-require
   const keystore = encrypt(format.hexBuffer(KEY), PASSWORD);
   const original = crypto.timingSafeEqual;
 

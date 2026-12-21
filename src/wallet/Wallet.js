@@ -117,10 +117,12 @@ class Wallet extends Map {
   /**
    * @param {object} keystore - Keystore version 3 object.
    * @param {string|Buffer} password - Password for keystore to decrypt with.
+   * @param {object} [options] - Decryption options
+   * @param {boolean} [options.allowWeakKdf=false] - Allow decrypting keystores with scrypt `n < 1024` or `salt` shorter than 16 bytes
    * @return {PrivateKeyAccount}
    */
-  addKeystore(keystore, password) {
-    const account = PrivateKeyAccount.decrypt(keystore, password, this.networkId);
+  addKeystore(keystore, password, options) {
+    const account = PrivateKeyAccount.decrypt(keystore, password, this.networkId, options);
     this.set(account.address, account);
     return account;
   }

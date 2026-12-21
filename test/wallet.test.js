@@ -1,4 +1,6 @@
-const { Conflux, sign, CONST, PersonalMessage, Transaction } = require('../src');
+const crypto = require('crypto');
+const { syncScrypt: scrypt } = require('scrypt-js');
+const { Conflux, sign, CONST, PersonalMessage, Transaction, PrivateKeyAccount } = require('../src');
 const BaseAccount = require('../src/wallet/Account');
 
 const PRIVATE_KEY = '0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
@@ -101,6 +103,40 @@ test('addKeystore', async () => {
   expect(account.privateKey).toEqual(PRIVATE_KEY);
   expect(account.publicKey).toEqual(PUBLIC_KEY);
   expect(account.address).toEqual(ADDRESS);
+});
+
+test('PrivateKeyAccount.decrypt and wallet.addKeystore forward allowWeakKdf option', () => {
+  const privateKey = Buffer.from(PRIVATE_KEY.slice(2), 'hex');
+  const salt = Buffer.from('00112233', 'hex');
+  const iv = Buffer.from('a9a1f9565fd9831e669e8a9a0ec68818', 'hex');
+  const derived = scrypt(Buffer.from(PASSWORD), salt, 2, 8, 1, 32);
+  const ciphertext = crypto.createCipheriv('aes-128-ctr', derived.slice(0, 16), iv).update(privateKey);
+  const mac = sign.keccak256(Buffer.concat([derived.slice(16, 32), ciphertext]));
+
+  const weakKeystore = {
+    version: 3,
+    id: 'db029583-f1bd-41cc-aeb5-b2ed5b33227b',
+    address: '1cad0b19bb29d4674531d6f115237e16afce377c',
+    crypto: {
+      ciphertext: ciphertext.toString('hex'),
+      cipherparams: { iv: iv.toString('hex') },
+      cipher: 'aes-128-ctr',
+      kdf: 'scrypt',
+      kdfparams: { dklen: 32, salt: salt.toString('hex'), n: 2, r: 8, p: 1 },
+      mac: mac.toString('hex'),
+    },
+  };
+
+  expect(() => PrivateKeyAccount.decrypt(weakKeystore, PASSWORD, CONST.TESTNET_ID)).toThrow(/allowWeakKdf/);
+  const decrypted = PrivateKeyAccount.decrypt(weakKeystore, PASSWORD, CONST.TESTNET_ID, { allowWeakKdf: true });
+  expect(decrypted.privateKey).toEqual(PRIVATE_KEY);
+  expect(decrypted.address).toEqual(ADDRESS);
+
+  expect(() => conflux.wallet.addKeystore(weakKeystore, PASSWORD)).toThrow(/allowWeakKdf/);
+  const added = conflux.wallet.addKeystore(weakKeystore, PASSWORD, { allowWeakKdf: true });
+  expect(added.privateKey).toEqual(PRIVATE_KEY);
+  expect(added.address).toEqual(ADDRESS);
+  expect(conflux.wallet.has(ADDRESS)).toEqual(true);
 });
 
 test('addRandom', async () => {

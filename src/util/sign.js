@@ -273,6 +273,8 @@ function timingSafeBufferEqual(a, b) {
   return diff === 0;
 }
 
+const MIN_SCRYPT_N = 1024;
+const MIN_SCRYPT_SALT_BYTES = 16;
 const MAX_SCRYPT_DKLEN = 64;
 const MAX_SCRYPT_N = 2 ** 20; // 1,048,576 (accepts standard geth N=262144 and stays within 32-bit int)
 const MAX_SCRYPT_R = 64;
@@ -299,6 +301,8 @@ const MAX_SCRYPT_COST = 1024 * 1024 * 1024; // 1 GiB upper bound on combined mem
  * @param {number} keystoreV3.crypto.kdfparams.p
  * @param {string} keystoreV3.crypto.mac
  * @param {string|Buffer} password
+ * @param {object} [options]
+ * @param {boolean} [options.allowWeakKdf=false] - Allow decrypting keystores with scrypt `n < 1024` or `salt` shorter than 16 bytes
  * @return {Buffer} Buffer of private key
  *
  * @example
@@ -334,9 +338,14 @@ function decrypt({
     kdfparams: { dklen, salt, n, r, p },
     mac,
   },
-}, password) {
+}, password, options = {}) {
+  const allowWeakKdf = Boolean(options && options.allowWeakKdf === true);
+
   if (version !== 3) {
     throw new Error('Not a valid V3 wallet');
+  }
+  if (address !== undefined && address !== null && address !== '' && typeof address !== 'string') {
+    throw new Error(`Invalid keystore address type "${typeof address}", expected string`);
   }
   if (kdf !== 'scrypt') {
     throw new Error(`Unsupported kdf "${kdf}", only support "scrypt"`);
@@ -355,12 +364,23 @@ function decrypt({
   ) {
     throw new Error('Invalid scrypt kdfparams');
   }
+  if (!allowWeakKdf && n < MIN_SCRYPT_N) {
+    throw new Error(
+      `Weak scrypt kdfparams.n "${n}", minimum is ${MIN_SCRYPT_N} (pass { allowWeakKdf: true } to override)`,
+    );
+  }
 
   password = Buffer.from(password);
   ciphertext = Buffer.from(ciphertext, 'hex');
   iv = Buffer.from(iv, 'hex');
   salt = Buffer.from(salt, 'hex');
   mac = Buffer.from(mac, 'hex');
+
+  if (!allowWeakKdf && salt.length < MIN_SCRYPT_SALT_BYTES) {
+    throw new Error(
+      `Weak scrypt kdfparams.salt length ${salt.length} bytes, minimum is ${MIN_SCRYPT_SALT_BYTES} bytes (pass { allowWeakKdf: true } to override)`,
+    );
+  }
 
   if (ciphertext.length !== 32) {
     throw new Error(`Invalid ciphertext length ${ciphertext.length}, expected 32 bytes`);

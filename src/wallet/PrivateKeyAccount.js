@@ -49,6 +49,8 @@ class PrivateKeyAccount extends Account {
    * @param {object} keystore - Keystore version 3 object.
    * @param {string|Buffer} password - Password for keystore to decrypt with.
    * @param {number} networkId - Network id of account
+   * @param {object} [options] - Decryption options
+   * @param {boolean} [options.allowWeakKdf=false] - Allow decrypting keystores with scrypt `n < 1024` or `salt` shorter than 16 bytes
    * @return {PrivateKeyAccount}
    *
    * @example
@@ -77,8 +79,8 @@ class PrivateKeyAccount extends Account {
     privateKey: '0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
   }
    */
-  static decrypt(keystore, password, networkId) {
-    const privateKeyBuffer = sign.decrypt(keystore, password);
+  static decrypt(keystore, password, networkId, options) {
+    const privateKeyBuffer = sign.decrypt(keystore, password, options);
     return new this(privateKeyBuffer, networkId);
   }
 
