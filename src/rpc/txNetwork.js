@@ -32,6 +32,9 @@ function assertAccessListNetworkId(accessList, networkId, message = '`accessList
  * @return {boolean}
  */
 function hasTxNetworkPrefix(tx) {
+  if (!tx) {
+    return false;
+  }
   const isPrefixed = address => Boolean(address) && hasNetworkPrefix(address.toString());
   const entries = tx.accessList instanceof AccessList ? tx.accessList.entries : tx.accessList;
 
@@ -53,11 +56,11 @@ function hasTxNetworkPrefix(tx) {
  * @return {boolean}
  */
 function needsNetworkToFormat(conflux, tx) {
-  if (conflux.useHexAddressInParameter) {
+  if (!tx || conflux.useHexAddressInParameter) {
     return false;
   }
   const entries = tx.accessList instanceof AccessList ? tx.accessList.entries : tx.accessList;
-  return Boolean(tx && (tx.from || tx.to || (Array.isArray(entries) ? entries.length > 0 : entries)));
+  return Boolean(tx.from || tx.to || (Array.isArray(entries) ? entries.some(Boolean) : entries));
 }
 
 /**
@@ -114,7 +117,16 @@ function snapshotTxOptions(tx) {
             return new AccessListEntry(entry.address, entry.storageKeys.map(copyAddressValue), entry.networkId);
           }
           if (Array.isArray(entry)) {
-            return [copyAddressValue(entry[0]), Array.isArray(entry[1]) ? entry[1].map(copyAddressValue) : entry[1]];
+            let storageKeys = entry[1];
+            if (Array.isArray(storageKeys)) {
+              storageKeys = storageKeys.map(copyAddressValue);
+            } else if (storageKeys === undefined) {
+              storageKeys = [];
+            }
+            return {
+              address: copyAddressValue(entry[0]),
+              storageKeys,
+            };
           }
           if (entry && typeof entry === 'object') {
             return { address: copyAddressValue(entry.address), storageKeys: Array.isArray(entry.storageKeys) ? entry.storageKeys.map(copyAddressValue) : entry.storageKeys };
@@ -156,9 +168,14 @@ function assertTxChainId(tx, chainId) {
  */
 async function getCheckedStatus(conflux, txs) {
   const status = await conflux.cfx.getStatus();
-  txs.filter(hasTxNetworkPrefix).forEach(tx => {
-    assert(status.networkId !== undefined && status.networkId !== null, 'can not check the addresses, because the RPC does not return its networkId');
-    assertTxNetworkId(tx, status.networkId);
+  const hasNetworkId = status && status.networkId !== undefined && status.networkId !== null;
+  txs.forEach(tx => {
+    if (hasTxNetworkPrefix(tx)) {
+      assert(hasNetworkId, 'can not check the addresses, because the RPC does not return its networkId');
+      assertTxNetworkId(tx, status.networkId);
+    } else if (needsNetworkToFormat(conflux, tx)) {
+      assert(hasNetworkId, 'can not format the addresses, because the RPC does not return its networkId');
+    }
   });
   return status;
 }

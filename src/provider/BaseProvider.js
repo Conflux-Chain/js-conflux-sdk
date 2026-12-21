@@ -10,7 +10,7 @@ const { sanitizeRpcPayload } = require('./sanitize');
  * @param {object} request
  */
 function assertRequestIsReady(request) {
-  if (request && request.deferredFormat) {
+  if (request && (request._deferredFormat || request.deferredFormat)) {
     throw new Error('the request is not formatted yet, because the networkId of the RPC is unknown. Execute it with `BatchRequester`, or configure `networkId`');
   }
 }

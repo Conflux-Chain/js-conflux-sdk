@@ -1,6 +1,7 @@
 const format = require('../../util/format');
 const { validAddressPrefix } = require('../../util');
 const parser = require('../../util/parser');
+const { AccessList } = require('../../primitives/AccessList');
 
 const cfxFormat = new Proxy(() => undefined, {
   apply(target, thisArg, argArray) {
@@ -130,7 +131,11 @@ cfxFormat.callTxAdvance = function (networkId, toHexAddress = false, useVerboseA
   const accessListEntry = format({
     address: formatAddress,
     storageKeys: [format.hex64],
-  });
+  }, { pick: true }).$before(entry => (
+    Array.isArray(entry)
+      ? { address: entry[0], storageKeys: entry[1] === undefined ? [] : entry[1] }
+      : entry
+  ));
   return format({
     type: format.bigUIntHex.$or(null),
     from: formatAddress,
@@ -145,7 +150,7 @@ cfxFormat.callTxAdvance = function (networkId, toHexAddress = false, useVerboseA
     epochHeight: format.bigUIntHex,
     chainId: format.bigUIntHex,
     data: format.hex,
-    accessList: format([accessListEntry.$or(null)]).$or(null),
+    accessList: format([accessListEntry.$or(null)]).$before(list => (list instanceof AccessList ? list.entries : list)).$or(null),
   }, {
     pick: true,
     name: 'format.callTxAdvance',

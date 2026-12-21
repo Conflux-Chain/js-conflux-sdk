@@ -143,7 +143,7 @@ class Contract {
     abi = lodash.cloneDeep(abi); // coder options are set on the items, don't modify the abi of the caller
     _feedAddressNetId(abi, conflux);
     _feedAddressInputChecks(abi, {
-      _shouldCheckPrefix: () => Boolean(conflux && conflux.networkId) && !skipAddressPrefixCheck,
+      _shouldCheckPrefix: () => Boolean(conflux) && conflux.networkId !== undefined && conflux.networkId !== null && !skipAddressPrefixCheck,
       _getExpectedNetworkId: () => (conflux ? conflux.networkId : undefined),
     });
     _feedByteOption(abi, decodeByteToHex);
@@ -151,7 +151,7 @@ class Contract {
     this.abi = new ContractABI(this); // XXX: Create a method named `abi` in solidity is a `Warning`.
 
     if (address) {
-      this.address = (conflux && conflux.networkId) ? conflux._formatAddress(address) : address; // XXX: Create a method named `address` in solidity is a `ParserError`
+      this.address = (conflux && conflux.networkId !== undefined && conflux.networkId !== null) ? conflux._formatAddress(address) : address; // XXX: Create a method named `address` in solidity is a `ParserError`
     }
 
     // constructor
