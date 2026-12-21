@@ -470,6 +470,13 @@ class CFX extends RPCMethodFactory {
    * @returns {Promise<TransactionMeta>} Polulated complete transaction
    */
   async populateTransaction(options) {
+    return this._populateTransaction(options);
+  }
+
+  /**
+   * @private
+   */
+  async _populateTransaction(options, { checkRpcNetwork = false } = {}) {
     const {
       defaultGasPrice,
       networkId,
@@ -594,8 +601,12 @@ class CFX extends RPCMethodFactory {
       });
     }
 
-    if (needStatus && !statusPromise) { // nothing is read from the RPC, so its network is unknown
-      assertTxNetworkId(addresses, options.chainId);
+    if (needStatus && !statusPromise) {
+      if (checkRpcNetwork) {
+        await getStatus();
+      } else { // nothing is read from the RPC, so its network is unknown
+        assertTxNetworkId(addresses, options.chainId);
+      }
     }
     options.from = formattedFrom;
 
@@ -609,7 +620,14 @@ class CFX extends RPCMethodFactory {
    * @returns {Promise<string>} Hex encoded raw transaction
    */
   async populateAndSignTransaction(options) {
-    await this.populateTransaction(options);
+    return this._populateAndSignTransaction(options);
+  }
+
+  /**
+   * @private
+   */
+  async _populateAndSignTransaction(options, { checkRpcNetwork = false } = {}) {
+    await this._populateTransaction(options, { checkRpcNetwork });
     const account = await this.conflux.wallet.get(`${options.from}`);
     const signedTx = await account.signTransaction(options);
     return signedTx.serialize();
@@ -625,12 +643,19 @@ class CFX extends RPCMethodFactory {
    * @return {Promise<string>} Transaction hash
    */
   async sendTransaction(options, ...extra) {
+    return this._sendTransaction(options, ...extra);
+  }
+
+  /**
+   * @private
+   */
+  async _sendTransaction(options, ...extra) {
     if (this.conflux.wallet.has(`${options.from}`)) {
-      const rawTx = await this.populateAndSignTransaction(options);
+      const rawTx = await this._populateAndSignTransaction(options, { checkRpcNetwork: true });
       return this.sendRawTransaction(rawTx);
     }
 
-    if (!isDefined(this.conflux.networkId) && hasTxNetworkPrefix(options)) {
+    if (options && !isDefined(this.conflux.networkId) && hasTxNetworkPrefix(options)) {
       await getCheckedStatus(this.conflux, [options]);
     }
 
@@ -672,7 +697,12 @@ class CFX extends RPCMethodFactory {
    */
   async _call(options, epochNumber) {
     try {
-      addressUtil.assertNetworkId(options.to, this.conflux.networkId, '`to` address\'s networkId does not match current RPC\'s networkId');
+      if (options) {
+        addressUtil.assertNetworkId(options.to, this.conflux.networkId, '`to` address\'s networkId does not match current RPC\'s networkId');
+        if (!isDefined(this.conflux.networkId) && hasTxNetworkPrefix(options)) {
+          await getCheckedStatus(this.conflux, [options]);
+        }
+      }
 
       return await this.conflux.request({
         method: 'cfx_call',
@@ -698,6 +728,10 @@ class CFX extends RPCMethodFactory {
    */
   async _estimateGasAndCollateral(options, epochNumber) {
     try {
+      if (options && !isDefined(this.conflux.networkId) && hasTxNetworkPrefix(options)) {
+        await getCheckedStatus(this.conflux, [options]);
+      }
+
       const result = await this.conflux.request({
         method: 'cfx_estimateGasAndCollateral',
         params: [

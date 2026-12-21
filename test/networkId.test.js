@@ -143,13 +143,72 @@ describe('client without networkId', () => {
 
   test('sendTransaction signed by the node', async () => {
     const { conflux, request } = createHexConflux(status(1029));
-    const send = address => conflux.cfx.sendTransaction({ ...common, from: address, to: address, gasPrice: 1, chainId: 1029 });
-    await expect(send(TESTNET_ADDRESS)).rejects.toThrow(rejection);
+    for (const send of [
+      address => conflux.cfx.sendTransaction({ ...common, from: address, to: address, gasPrice: 1, chainId: 1029 }),
+      address => conflux.sendTransaction({ ...common, from: address, to: address, gasPrice: 1, chainId: 1029 }, 'pwd'),
+    ]) {
+      request.mockClear();
+      await expect(send(TESTNET_ADDRESS)).rejects.toThrow(rejection);
+      expect(request).not.toHaveBeenCalled();
+
+      await send(MAINNET_ADDRESS);
+      expect(request).toHaveBeenCalledTimes(1);
+      expect(request.mock.calls[0][0].params[0].to).toEqual(HEX_ADDRESS);
+    }
+    expect(request.mock.calls[0][0].params).toHaveLength(2);
+    expect(request.mock.calls[0][0].params[1]).toEqual('pwd');
+  });
+
+  test('fully populated local sendTransaction still checks RPC networkId before signing', async () => {
+    const conflux = new Conflux({ url: 'http://localhost:12537', networkId: 1, useHexAddressInParameter: true });
+    const account = conflux.wallet.addPrivateKey(KEY);
+    conflux.networkId = undefined;
+    const getStatus = jest.spyOn(conflux.cfx, 'getStatus').mockResolvedValue(status(1029));
+    const request = jest.spyOn(conflux.provider, 'request').mockResolvedValue('0x1');
+
+    const tx = { ...common, from: account.address, to: TESTNET_ADDRESS, gasPrice: 1, type: 0, chainId: 1 };
+    // Offline populateAndSignTransaction still works without contacting the RPC
+    await expect(conflux.cfx.populateAndSignTransaction({ ...tx })).resolves.toMatch(/^0x/);
+    expect(getStatus).not.toHaveBeenCalled();
+
+    // Online sendTransaction paths must validate against the RPC network
+    await expect(conflux.cfx.sendTransaction({ ...tx })).rejects.toThrow(rejection);
+    await expect(conflux.sendTransaction({ ...tx })).rejects.toThrow(rejection);
     expect(request).not.toHaveBeenCalled();
 
-    await send(MAINNET_ADDRESS);
-    expect(request).toHaveBeenCalledTimes(1);
-    expect(request.mock.calls[0][0].params[0].to).toEqual(HEX_ADDRESS);
+    // When population already fetched status, sendTransaction reuses it instead of calling getStatus twice
+    getStatus.mockClear();
+    const mainnetConflux = new Conflux({ url: 'http://localhost:12537', networkId: 1029, useHexAddressInParameter: true });
+    const mainnetAccount = mainnetConflux.wallet.addPrivateKey(KEY);
+    mainnetConflux.networkId = undefined;
+    const mainnetGetStatus = jest.spyOn(mainnetConflux.cfx, 'getStatus').mockResolvedValue(status(1029));
+    jest.spyOn(mainnetConflux.advanced, 'getNextUsableNonce').mockResolvedValue(BigInt(1));
+    jest.spyOn(mainnetConflux.provider, 'request').mockResolvedValue('0x1');
+
+    await mainnetConflux.sendTransaction({ ...common, nonce: undefined, from: mainnetAccount.address, to: MAINNET_ADDRESS, gasPrice: 1, type: 0, chainId: 1029 });
+    expect(mainnetGetStatus).toHaveBeenCalledTimes(1);
+  });
+
+  test('call and estimateGasAndCollateral check RPC networkId before formatting', async () => {
+    const { conflux, request } = createHexConflux(status(1029));
+    request.mockImplementation(req => (req.method === 'cfx_call'
+      ? '0x'
+      : { gasUsed: '0x5208', gasLimit: '0x5208', storageCollateralized: '0x0' }));
+
+    for (const invoke of [
+      address => conflux.call({ to: address }),
+      address => conflux.cfx.call({ to: address }),
+      address => conflux.estimateGasAndCollateral({ to: address }),
+      address => conflux.cfx.estimateGasAndCollateral({ to: address }),
+    ]) {
+      request.mockClear();
+      await expect(invoke(TESTNET_ADDRESS)).rejects.toThrow('`to` address\'s networkId does not match current RPC\'s networkId');
+      expect(request).not.toHaveBeenCalled();
+
+      await invoke(MAINNET_ADDRESS);
+      expect(request).toHaveBeenCalledTimes(1);
+      expect(request.mock.calls[0][0].params[0].to).toEqual(HEX_ADDRESS);
+    }
   });
 
   test('rejected options are still checked when they are used again', async () => {

@@ -895,17 +895,9 @@ class Conflux {
    }
    */
   async sendTransaction(options, password) {
-    if (this.wallet.has(`${options.from}`)) {
-      const rawTx = await this.cfx.populateAndSignTransaction(options);
-      return this.sendRawTransaction(rawTx);
-    }
-
-    const params = [this._formatCallTx(options)];
-    if (password) params.push(password);
-    return this.request({
-      method: 'cfx_sendTransaction',
-      params,
-    });
+    return password
+      ? this.cfx._sendTransaction(options, password)
+      : this.cfx._sendTransaction(options);
   }
 
   // ------------------------------ contract ----------------------------------
@@ -1039,17 +1031,7 @@ class Conflux {
    * @return {Promise<string>} The output data.
    */
   async call(options, epochNumber) {
-    try {
-      return await this.request({
-        method: 'cfx_call',
-        params: [
-          this._formatCallTx(options),
-          format.epochNumber.$or(undefined)(epochNumber),
-        ],
-      });
-    } catch (e) {
-      throw Contract.decodeError(e);
-    }
+    return this.cfx._call(options, epochNumber);
   }
 
   /**
@@ -1063,18 +1045,7 @@ class Conflux {
    * - `BigInt` storageCollateralized: The storage collateralized in Byte.
    */
   async estimateGasAndCollateral(options, epochNumber) {
-    try {
-      const result = await this.request({
-        method: 'cfx_estimateGasAndCollateral',
-        params: [
-          this._formatCallTx(options),
-          format.epochNumber.$or(undefined)(epochNumber),
-        ],
-      });
-      return cfxFormat.estimate(result);
-    } catch (e) {
-      throw Contract.decodeError(e);
-    }
+    return this.cfx._estimateGasAndCollateral(options, epochNumber);
   }
 
   /**
