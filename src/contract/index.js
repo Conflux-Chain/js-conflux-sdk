@@ -1,5 +1,6 @@
 const lodash = require('lodash');
 const { parseABIFromString } = require('abi-util-lite');
+const addressUtil = require('../util/address');
 const ContractABI = require('./ContractABI');
 const ContractConstructor = require('./method/ContractConstructor');
 const ContractMethod = require('./method/ContractMethod');
@@ -170,7 +171,18 @@ class Contract {
     this.abi = new ContractABI(this); // XXX: Create a method named `abi` in solidity is a `Warning`.
 
     if (address) {
-      this.address = (conflux && conflux.networkId !== undefined && conflux.networkId !== null) ? conflux._formatAddress(address) : address; // XXX: Create a method named `address` in solidity is a `ParserError`
+      if (conflux && conflux.networkId !== undefined && conflux.networkId !== null) {
+        if (conflux.useHexAddressInParameter && addressUtil.hasNetworkPrefix(address.toString())) {
+          // Validate against the current network while keeping the base32 prefix so later network switches
+          // are caught by RPC formatting (which handles hex conversion).
+          addressUtil.assertNetworkId(address, conflux.networkId);
+          this.address = address.toString();
+        } else {
+          this.address = conflux._formatAddress(address);
+        }
+      } else {
+        this.address = address;
+      }
     }
 
     // constructor

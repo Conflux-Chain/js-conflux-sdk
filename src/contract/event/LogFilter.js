@@ -1,64 +1,124 @@
 const { assert } = require('../../util');
+const { hasNetworkPrefix } = require('../../util/address');
 const { assertArgNetworkIds } = require('../../rpc/txNetwork');
 
+function hasLogAddressPrefix(address) {
+  if (!address) {
+    return false;
+  }
+  const list = Array.isArray(address) ? address : [address];
+  return list.some(addr => Boolean(addr) && hasNetworkPrefix(addr.toString()));
+}
+
+function hasLogAddress(address) {
+  if (!address) {
+    return false;
+  }
+  const list = Array.isArray(address) ? address : [address];
+  return list.some(Boolean);
+}
+
 class LogFilter {
-  constructor({ address, topics }, event, argNetworkIds = []) {
+  constructor({ address, topics }, event, topicNetworkIds = []) {
     this.address = address;
     this.topics = topics;
     Reflect.defineProperty(this, 'event', { value: event }); // XXX: use defineProperty to avoid from JSON.stringify
-    if (argNetworkIds.length > 0) {
-      Reflect.defineProperty(this, '_argNetworkIds', { value: [...argNetworkIds] });
+    if (topicNetworkIds.some(ids => Array.isArray(ids) && ids.length > 0)) {
+      Reflect.defineProperty(this, '_topicNetworkIds', { value: topicNetworkIds.map(ids => [...ids]) });
     }
   }
 
   /**
-   * Validate base32 indexed address arguments encoded into the filter's topics before executing it.
+   * Collect base32 network IDs for every originally encoded topic retained in `mergedTopics`
+   * (including inside OR topic arrays).
    * @private
    */
-  async _validateTopicNetworkIds(options) {
-    if (!Array.isArray(this._argNetworkIds) || this._argNetworkIds.length === 0) {
-      return;
+  _retainedTopicNetworkIds(mergedTopics) {
+    if (!Array.isArray(this._topicNetworkIds) || !Array.isArray(mergedTopics)) {
+      return [];
     }
-    const usesOriginalTopics = !options
-      || !('topics' in options)
-      || options.topics === this.topics
-      || (Array.isArray(options.topics) && Array.isArray(this.topics)
-        && options.topics.length === this.topics.length
-        && options.topics.every((t, i) => t === this.topics[i]));
-    if (!usesOriginalTopics) {
-      return;
+    const retained = new Set();
+    for (let i = 0; i < this._topicNetworkIds.length; i += 1) {
+      const netIds = this._topicNetworkIds[i];
+      if (!netIds || netIds.length === 0) {
+        continue; // eslint-disable-line no-continue
+      }
+      const origTopic = this.topics[i];
+      const curTopic = mergedTopics[i];
+      const kept = curTopic === origTopic || (Array.isArray(curTopic) && curTopic.includes(origTopic));
+      if (kept) {
+        netIds.forEach(id => retained.add(id));
+      }
     }
+    return [...retained];
+  }
+
+  /**
+   * Snapshot and validate the merged filter options. Returns synchronously when `conflux.networkId`
+   * is configured so dispatch happens in the same tick without yielding before RPC formatting.
+   * @private
+   */
+  _prepareFilter(options) {
     const { conflux } = this.event;
-    let { networkId } = conflux;
-    if (networkId === undefined || networkId === null) {
-      const status = await conflux.cfx.getStatus();
-      assert(status && status.networkId !== undefined && status.networkId !== null, 'can not check the addresses, because the RPC does not return its networkId');
-      networkId = status.networkId;
+    const initialNetworkId = conflux.networkId;
+    const mergedOptions = { ...this, ...options };
+    if (Array.isArray(mergedOptions.address)) {
+      mergedOptions.address = mergedOptions.address.map(a => (Buffer.isBuffer(a) ? Buffer.from(a) : a));
+    } else if (Buffer.isBuffer(mergedOptions.address)) {
+      mergedOptions.address = Buffer.from(mergedOptions.address);
     }
-    assertArgNetworkIds(this._argNetworkIds, networkId);
+    if (Array.isArray(mergedOptions.topics)) {
+      mergedOptions.topics = mergedOptions.topics.map(t => (Array.isArray(t) ? [...t] : t));
+    }
+
+    const retainedNetIds = this._retainedTopicNetworkIds(mergedOptions.topics);
+    if (initialNetworkId !== undefined && initialNetworkId !== null) {
+      assertArgNetworkIds(retainedNetIds, initialNetworkId);
+      return { decodeNetworkId: initialNetworkId, filterOptions: mergedOptions };
+    }
+
+    const needsNetwork = retainedNetIds.length > 0
+      || hasLogAddressPrefix(mergedOptions.address)
+      || (!conflux.useHexAddressInParameter && hasLogAddress(mergedOptions.address));
+    if (!needsNetwork) {
+      return { decodeNetworkId: initialNetworkId, filterOptions: mergedOptions };
+    }
+
+    return conflux.cfx.getStatus().then(status => {
+      assert(status && status.networkId !== undefined && status.networkId !== null, 'can not check the addresses, because the RPC does not return its networkId');
+      const resolvedNetworkId = status.networkId;
+      if (conflux.networkId !== undefined && conflux.networkId !== null) {
+        assert(
+          Number(conflux.networkId) === Number(resolvedNetworkId),
+          'Conflux networkId changed while log filter was being prepared',
+        );
+      }
+      assertArgNetworkIds(retainedNetIds, resolvedNetworkId);
+      // Validate and format filter addresses using the resolved RPC network without mutating `conflux.networkId`.
+      const formattedOptions = conflux._formatGetLogs(mergedOptions, resolvedNetworkId);
+      return { decodeNetworkId: initialNetworkId, filterOptions: formattedOptions };
+    });
   }
 
   async getLogs(options = {}) {
-    const networkId = this.event.conflux.networkId;
-    const mergedOptions = { ...this, ...options };
-    await this._validateTopicNetworkIds(options);
-    const logs = await this.event.conflux.cfx.getLogs(mergedOptions);
+    const prepared = this._prepareFilter(options);
+    const { decodeNetworkId, filterOptions } = typeof prepared.then === 'function' ? await prepared : prepared;
+    const logs = await this.event.conflux.cfx.getLogs(filterOptions);
 
     logs.forEach(log => {
-      log.arguments = this.event.decodeLog(log, { networkId });
+      log.arguments = this.event.decodeLog(log, { networkId: decodeNetworkId });
     });
 
     return logs;
   }
 
   async subscribeLogs(options = {}) {
-    const networkId = this.event.conflux.networkId;
-    const mergedOptions = { ...this, ...options };
-    await this._validateTopicNetworkIds(options);
-    const subscription = await this.event.conflux.subscribeLogs(mergedOptions);
+    const prepared = this._prepareFilter(options);
+    const { decodeNetworkId, filterOptions } = typeof prepared.then === 'function' ? await prepared : prepared;
+    const subscription = await this.event.conflux.subscribeLogs(filterOptions);
 
     subscription.on('data', log => {
-      log.arguments = this.event.decodeLog(log, { networkId });
+      log.arguments = this.event.decodeLog(log, { networkId: decodeNetworkId });
     });
 
     return subscription;

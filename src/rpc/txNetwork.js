@@ -292,6 +292,7 @@ async function getCheckedStatus(conflux, txs, { requireChainId = false, requireN
 }
 
 module.exports = {
+  TX_FIELDS,
   assertAccessListNetworkId,
   assertArgNetworkIds,
   assertTxChainId,

@@ -33,6 +33,7 @@ class BatchRequester {
     this.accountNextNonces = {};
     this.accountUsedNonces = {};
     this._resolvedNetworkId = undefined;
+    this._executing = false;
   }
 
   /**
@@ -155,83 +156,113 @@ class BatchRequester {
    * @example await batchRequester.execute();
    */
   async execute() {
-    // Snapshot the batch entries, nonce maps, and decoding network at execution start so concurrent
-    // `add()` / `clear()` calls or later `networkId` changes can not corrupt an in-flight batch.
-    const decodeNetworkId = this.conflux.networkId;
-    const state = {
-      requests: [...this.requests],
-      originRequests: [...this.requests],
-      decoders: [...this.decoders],
-      txAddressChecks: [...this.txAddressChecks],
-      requestFormatters: [...this.requestFormatters],
-      formattedRequests: [],
-      initialNetworkId: this.conflux.networkId,
-      resolvedNetworkId: undefined,
-      accountNextNonces: this.accountNextNonces,
-      accountUsedNonces: this.accountUsedNonces,
-    };
-
-    const _requests = [];
-    await this._prepareTxCommonInfo(state);
-    this._assertBatchNetwork(state);
-    await this._prepareTxNonce(state);
-    this._assertBatchNetwork(state);
-    await this._prepareGasAndStorage(state);
-    this._assertBatchNetwork(state);
-    // eslint-disable-next-line no-plusplus
-    for (let i = 0; i < state.requests.length; i++) {
-      if (state.formattedRequests[i]) {
-        // a fresh, wire-ready request built for the resolved network (without the `deferredFormat` marker),
-        // preserving any caller-supplied JSON-RPC `id`
-        const formatted = state.formattedRequests[i];
-        const origin = state.requests[i];
-        _requests[i] = (origin && 'id' in origin) ? { id: origin.id, ...formatted } : formatted;
-        continue; // eslint-disable-line no-continue
-      }
-      let req = state.requests[i];
-
-      if (req.method === SEND_TX_METHOD && req.params[0]) {
-        if (req.params[0].from && this.conflux.wallet.has(req.params[0].from)) {
-          // sign transaction
-          const from = req.params[0].from;
-          const account = await this.conflux.wallet.get(`${from}`);
-          const signedTx = await account.signTransaction(req.params[0]);
-          const signedRaw = signedTx.serialize();
-          // cache the signed raw transaction on the original queue entry so retrying execute()
-          // after a timeout re-submits the same signed bytes instead of re-signing with a new nonce
-          const originReq = state.originRequests[i];
-          if (originReq) {
-            originReq.method = SEND_RAW_TX_METHOD;
-            originReq.params = [signedRaw];
-          }
-          req.method = SEND_RAW_TX_METHOD;
-          req.params = [signedRaw];
-        } else {
-          req.params[0] = this.conflux._formatCallTx(req.params[0], state.resolvedNetworkId);
-        }
-      }
-
-      if (req && isDefined(req._expectedNetworkId)) {
-        const { _expectedNetworkId, ...cleanReq } = req;
-        req = cleanReq;
-      }
-      if (req && Array.isArray(req.params) && req.params[0] && typeof req.params[0] === 'object' && '_argNetworkIds' in req.params[0]) {
-        const { _argNetworkIds, ...cleanTx } = req.params[0];
-        req = { ...req, params: [cleanTx, ...req.params.slice(1)] };
-      }
-      _requests[i] = req;
+    if (this._executing) {
+      throw new Error('BatchRequester.execute() is already in progress');
     }
+    this._executing = true;
+    try {
+      // Snapshot the batch entries, execution-local nonce copies, and decoding network at execution start
+      // so concurrent `add()` / `clear()` calls or pre-signing failures can not corrupt persistent state.
+      const decodeNetworkId = this.conflux.networkId;
+      const clonedUsedNonces = {};
+      Object.keys(this.accountUsedNonces).forEach(k => {
+        clonedUsedNonces[k] = { ...this.accountUsedNonces[k] };
+      });
+      const state = {
+        requests: [...this.requests],
+        originRequests: [...this.requests],
+        decoders: [...this.decoders],
+        txAddressChecks: [...this.txAddressChecks],
+        requestFormatters: [...this.requestFormatters],
+        formattedRequests: [],
+        initialNetworkId: this.conflux.networkId,
+        resolvedNetworkId: undefined,
+        accountNextNonces: { ...this.accountNextNonces },
+        accountUsedNonces: clonedUsedNonces,
+        originAccountNextNonces: this.accountNextNonces,
+        originAccountUsedNonces: this.accountUsedNonces,
+      };
 
-    this._assertBatchNetwork(state);
-    // decode response
-    const results = await this.conflux.provider.batch(_requests);
-    return results.map((data, i) => {
-      if (data instanceof RPCError) { // If is error direct return
-        return data;
+      const _requests = [];
+      await this._prepareTxCommonInfo(state);
+      this._assertBatchNetwork(state);
+      await this._prepareTxNonce(state);
+      this._assertBatchNetwork(state);
+      await this._prepareGasAndStorage(state);
+      this._assertBatchNetwork(state);
+      // eslint-disable-next-line no-plusplus
+      for (let i = 0; i < state.requests.length; i++) {
+        if (state.formattedRequests[i]) {
+          // a fresh, wire-ready request built for the resolved network (without the `deferredFormat` marker),
+          // preserving any caller-supplied JSON-RPC `id`
+          const formatted = state.formattedRequests[i];
+          const origin = state.requests[i];
+          _requests[i] = (origin && 'id' in origin) ? { id: origin.id, ...formatted } : formatted;
+          continue; // eslint-disable-line no-continue
+        }
+        let req = state.requests[i];
+
+        if (req.method === SEND_TX_METHOD && req.params[0]) {
+          if (req.params[0].from && this.conflux.wallet.has(req.params[0].from)) {
+            this._assertBatchNetwork(state);
+            // sign transaction
+            const { from, chainId, nonce } = req.params[0];
+            const account = await this.conflux.wallet.get(`${from}`);
+            const signedTx = await account.signTransaction(req.params[0]);
+            this._assertBatchNetwork(state);
+            const signedRaw = signedTx.serialize();
+            // commit nonce reservation to persistent maps only once backed by a cached signed tx
+            const nonceKey = this._nonceKey(from, chainId);
+            const usedNonce = format.bigUInt(nonce);
+            if (!state.originAccountUsedNonces[nonceKey]) {
+              state.originAccountUsedNonces[nonceKey] = {};
+            }
+            state.originAccountUsedNonces[nonceKey][usedNonce] = true;
+            const nextNonce = usedNonce + BigInt(1);
+            if (state.originAccountNextNonces[nonceKey] === undefined || state.originAccountNextNonces[nonceKey] < nextNonce) {
+              state.originAccountNextNonces[nonceKey] = nextNonce;
+            }
+            // cache the signed raw transaction (and its network constraint) on the original queue entry
+            // so retrying execute() after a timeout re-submits the same bytes and still validates networkId
+            const originReq = state.originRequests[i];
+            if (originReq) {
+              originReq.method = SEND_RAW_TX_METHOD;
+              originReq.params = [signedRaw];
+              if (isDefined(state.resolvedNetworkId)) {
+                originReq._expectedNetworkId = state.resolvedNetworkId;
+              }
+            }
+            req.method = SEND_RAW_TX_METHOD;
+            req.params = [signedRaw];
+          } else {
+            req.params[0] = this.conflux._formatCallTx(req.params[0], state.resolvedNetworkId);
+          }
+        }
+
+        if (req && isDefined(req._expectedNetworkId)) {
+          const { _expectedNetworkId, ...cleanReq } = req;
+          req = cleanReq;
+        }
+        if (req && Array.isArray(req.params) && req.params[0] && typeof req.params[0] === 'object' && '_argNetworkIds' in req.params[0]) {
+          const { _argNetworkIds, ...cleanTx } = req.params[0];
+          req = { ...req, params: [cleanTx, ...req.params.slice(1)] };
+        }
+        _requests[i] = req;
       }
-      const decoder = state.decoders[i];
-      return decoder._decodeWithNetworkId ? decoder._decodeWithNetworkId(data, decodeNetworkId) : decoder(data);
-    });
+
+      this._assertBatchNetwork(state);
+      // decode response
+      const results = await this.conflux.provider.batch(_requests);
+      return results.map((data, i) => {
+        if (data instanceof RPCError) { // If is error direct return
+          return data;
+        }
+        const decoder = state.decoders[i];
+        return decoder._decodeWithNetworkId ? decoder._decodeWithNetworkId(data, decodeNetworkId) : decoder(data);
+      });
+    } finally {
+      this._executing = false;
+    }
   }
 
   async _prepareTxNonce(state = null) {

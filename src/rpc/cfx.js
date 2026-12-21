@@ -6,6 +6,7 @@ const CONST = require('../CONST');
 const { decodeCfxAddress, ADDRESS_TYPES } = require('../util/address');
 const PendingTransaction = require('../subscribe/PendingTransaction');
 const {
+  TX_FIELDS,
   assertTxChainId,
   assertTxNetworkId,
   hasTxNetworkPrefix,
@@ -14,6 +15,7 @@ const {
   getCheckedStatus,
   snapshotTxOptions,
 } = require('./txNetwork');
+const { AccessList } = require('../primitives/AccessList');
 const Contract = require('../contract');
 const RPCTypes = require('./types/index');
 const {
@@ -530,7 +532,7 @@ class CFX extends RPCMethodFactory {
   /**
    * @private
    */
-  async _populateTransaction(options, { checkRpcNetwork = false, mutate = true } = {}) {
+  async _populateTransaction(options, { checkRpcNetwork = false, mutate = true, returnNetworkId = false } = {}) {
     const {
       defaultGasPrice,
       networkId,
@@ -539,6 +541,8 @@ class CFX extends RPCMethodFactory {
     // Populate an independent snapshot so caller mutations during async RPC reads
     // can not alter validated fields or leave caller options partially mutated on failure.
     const tx = snapshotTxOptions(options);
+    const initialTxKeys = new Set(tx ? Object.keys(tx) : []);
+    const hadAccessListWrapper = Boolean(options && options.accessList instanceof AccessList);
 
     // the addresses passed in, because the network prefix can be removed when they are formatted
     const { from, to, accessList, _argNetworkIds } = tx;
@@ -695,7 +699,30 @@ class CFX extends RPCMethodFactory {
     }
     tx.from = isDefined(networkId) ? preformattedFrom : this._formatAddress(from, resolvedNetworkId);
 
+    if (checkRpcNetwork) {
+      const live = this.conflux.networkId;
+      if (isDefined(resolvedNetworkId) && isDefined(live) && Number(live) !== Number(resolvedNetworkId)) {
+        throw new Error('Conflux networkId changed while transaction was being prepared');
+      }
+      if (isDefined(networkId) && (!isDefined(live) || Number(live) !== Number(networkId))) {
+        throw new Error('Conflux networkId changed while transaction was being prepared');
+      }
+    }
+
+    if (hadAccessListWrapper && tx.accessList) {
+      tx.accessList = new AccessList(tx.accessList);
+    }
+
     if (mutate && options && typeof options === 'object') {
+      // If caller added a new transaction field (e.g. `to` on a contract creation) while RPC reads
+      // were pending, return the independent validated snapshot instead of the diverged caller object.
+      const hasAddedTxField = TX_FIELDS.some(
+        field => !initialTxKeys.has(field) && !(field in tx) && (field in options) && options[field] !== undefined,
+      );
+      if (hasAddedTxField) {
+        return returnNetworkId ? { tx, networkId: resolvedNetworkId } : tx;
+      }
+
       ['type', 'gasPrice', 'maxFeePerGas', 'maxPriorityFeePerGas'].forEach(field => {
         if (!(field in tx) && Object.prototype.hasOwnProperty.call(options, field)) {
           delete options[field];
@@ -719,9 +746,10 @@ class CFX extends RPCMethodFactory {
           copiedAll = false;
         }
       });
-      return copiedAll ? options : tx;
+      const result = copiedAll ? options : tx;
+      return returnNetworkId ? { tx: result, networkId: resolvedNetworkId } : result;
     }
-    return tx;
+    return returnNetworkId ? { tx, networkId: resolvedNetworkId } : tx;
   }
 
   /**
@@ -738,9 +766,23 @@ class CFX extends RPCMethodFactory {
    * @private
    */
   async _populateAndSignTransaction(options, { checkRpcNetwork = false } = {}) {
-    const tx = await this._populateTransaction(options, { checkRpcNetwork, mutate: false });
+    const initialNetworkId = this.conflux.networkId;
+    const { tx, networkId: resolvedNetworkId } = await this._populateTransaction(options, {
+      checkRpcNetwork,
+      mutate: false,
+      returnNetworkId: true,
+    });
     const account = await this.conflux.wallet.get(`${tx.from}`);
     const signedTx = await account.signTransaction(tx);
+    if (checkRpcNetwork) {
+      const live = this.conflux.networkId;
+      if (isDefined(resolvedNetworkId) && isDefined(live) && Number(live) !== Number(resolvedNetworkId)) {
+        throw new Error('Conflux networkId changed while transaction was being signed');
+      }
+      if (isDefined(initialNetworkId) && (!isDefined(live) || Number(live) !== Number(initialNetworkId))) {
+        throw new Error('Conflux networkId changed while transaction was being signed');
+      }
+    }
     return signedTx.serialize();
   }
 

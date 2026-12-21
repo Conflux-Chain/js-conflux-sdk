@@ -37,10 +37,19 @@ class MethodTransaction extends Transaction {
       } else {
         delete merged._argNetworkIds;
       }
-    } else if (Array.isArray(this._argNetworkIds) && this._argNetworkIds.length > 0) {
-      merged._argNetworkIds = [...this._argNetworkIds];
     } else {
-      delete merged._argNetworkIds;
+      const union = new Set();
+      if (Array.isArray(this._argNetworkIds)) {
+        this._argNetworkIds.forEach(id => union.add(id));
+      }
+      if (opts && Array.isArray(opts._argNetworkIds)) {
+        opts._argNetworkIds.forEach(id => union.add(id));
+      }
+      if (union.size > 0) {
+        merged._argNetworkIds = [...union];
+      } else {
+        delete merged._argNetworkIds;
+      }
     }
     return merged;
   }

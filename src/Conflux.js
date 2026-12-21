@@ -154,7 +154,17 @@ class Conflux {
         || req.method === 'cfx_sendTransaction';
       const hasTxParam = isTxMethod && Array.isArray(req.params) && Boolean(req.params[0]);
       const hasExpected = req._expectedNetworkId !== undefined && req._expectedNetworkId !== null;
-      let networkId = (this.networkId !== undefined && this.networkId !== null) ? this.networkId : verifiedNetworkId;
+      const liveNetworkId = this.networkId;
+      if (
+        verifiedNetworkId !== undefined && verifiedNetworkId !== null
+        && liveNetworkId !== undefined && liveNetworkId !== null
+      ) {
+        assert(
+          Number(liveNetworkId) === Number(verifiedNetworkId),
+          'Conflux networkId changed while request was being prepared',
+        );
+      }
+      let networkId = (liveNetworkId !== undefined && liveNetworkId !== null) ? liveNetworkId : verifiedNetworkId;
 
       const txsToCheck = [];
       if (req.txAddresses) {
@@ -174,6 +184,12 @@ class Conflux {
           }
           const status = await getCheckedStatus(this, txsToCheck, { requireNetworkId: hasExpected, formatTxs: [] });
           networkId = status.networkId;
+          if (this.networkId !== undefined && this.networkId !== null && networkId !== undefined && networkId !== null) {
+            assert(
+              Number(this.networkId) === Number(networkId),
+              'Conflux networkId changed while request was being prepared',
+            );
+          }
         }
       } else {
         txsToCheck.forEach(tx => assertTxNetworkId(tx, networkId));
@@ -246,8 +262,8 @@ class Conflux {
   /**
    * @private
    */
-  _formatGetLogs(options) {
-    return cfxFormat.getLogsAdvance(this.networkId, this.useHexAddressInParameter, this.useVerboseAddress)(options);
+  _formatGetLogs(options, networkId = this.networkId) {
+    return cfxFormat.getLogsAdvance(networkId, this.useHexAddressInParameter, this.useVerboseAddress)(options);
   }
 
   /**
