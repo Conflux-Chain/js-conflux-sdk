@@ -51,7 +51,7 @@ function toBigInt(value) {
     throw new Error(`${value} not match "BigInt"`);
   }
 
-  value = `${value}`.replace(/^(-?\d+)(.0+)?$/, '$1'); // replace "number.000" to "number"
+  value = `${value}`.replace(/^(-?\d+)(\.0+)?$/, '$1'); // replace "number.000" to "number"
   return JSBI.BigInt(value);
 }
 
@@ -269,7 +269,9 @@ function toAddress(address, networkId, verbose = false) {
     addressUtil.assertNetworkId(address, networkId);
     const _decodedAddress = addressUtil.decodeCfxAddress(address);
     address = _decodedAddress.hexAddress;
-    networkId = networkId === undefined ? _decodedAddress.netId : networkId;
+    if (networkId === undefined || networkId === null) {
+      networkId = _decodedAddress.netId;
+    }
   }
   address = format.hexBuffer(address);
   if (address.length !== 20) {
@@ -323,18 +325,32 @@ format.hexAddress = format.hex40.$before(address => {
     address = addressUtil.decodeCfxAddress(address).hexAddress;
   }
 
+  if (lodash.isString(address) && address.startsWith('0X')) {
+    address = `0x${address.slice(2)}`;
+  }
+
   if (isHexString(address) && address.length !== 2 + 40) {
     throw new Error('not match "hex40"');
   }
 
-  if (isHexString(address)
-    && address !== address.toLowerCase()
-    && address !== address.toUpperCase()
-    && address !== sign.checksumAddress(address)
-  ) {
-    throw new Error(`address "${address}" checksum error`);
+  if (isHexString(address)) {
+    const hexBody = address.slice(2);
+    if (hexBody !== hexBody.toLowerCase()
+      && hexBody !== hexBody.toUpperCase()
+      && address !== sign.checksumAddress(address)
+    ) {
+      throw new Error(`address "${address}" checksum error`);
+    }
   }
 
+  return address;
+});
+
+/**
+ * create a hex address formatter which rejects base32 addresses of another network
+ */
+format.netHexAddress = networkId => format.hexAddress.$before(address => {
+  addressUtil.assertNetworkId(address, networkId);
   return address;
 });
 
@@ -396,9 +412,15 @@ format.transactionHash = v => format.hex64(v); // alias
  * > format.privateKey('0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef')
  "0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
  * > format.privateKey('0x0123456789012345678901234567890123456789')
- Error("not match hex64")
+ Error("invalid private key format")
  */
-format.privateKey = v => format.hex64(v); // alias
+format.privateKey = v => {
+  try {
+    return format.hex64(v);
+  } catch (e) {
+    throw new Error('invalid private key format');
+  }
+};
 
 /**
  * @function publicKey

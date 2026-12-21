@@ -370,3 +370,31 @@ test('decodeLog', () => {
 
   expect(contract.abi.decodeLog({ topics: [] })).toEqual(undefined);
 });
+
+test('ABI function or event named constructor does not overwrite contract.constructor', () => {
+  const customAbi = [
+    {
+      type: 'constructor',
+      inputs: [],
+    },
+    {
+      type: 'function',
+      name: 'constructor',
+      inputs: [],
+      outputs: [],
+    },
+    {
+      type: 'event',
+      name: 'constructor',
+      inputs: [{ name: 'val', type: 'uint256', indexed: false }],
+    },
+  ];
+  const sampleBytecode = '0x6080604052';
+  const c = conflux.Contract({ abi: customAbi, bytecode: sampleBytecode, address });
+
+  expect(c.constructor instanceof ContractConstructor).toEqual(true);
+  expect(c.constructor().data).toEqual(sampleBytecode);
+  expect(typeof c['constructor()']).toEqual('function');
+  expect(c['constructor()']().data).toEqual(c['constructor()'].signature);
+  expect(typeof c['constructor(uint256)']).toEqual('function');
+});

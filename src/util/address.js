@@ -113,6 +113,9 @@ function ethChecksumAddress(address) {
  * @return {string}
  */
 function ethAddressToCfxAddress(address) {
+  if (typeof address !== 'string' || !/^0x[0-9a-f]{40}$/i.test(address)) {
+    throw new Error(`Invalid Ethereum address "${address}"`);
+  }
   return `0x1${address.toLowerCase().slice(3)}`;
 }
 
@@ -131,10 +134,18 @@ function cfxMappedEVMSpaceAddress(address) {
   return checksumAddress(`0x${mappedBuf.toString('hex')}`);
 }
 
+/**
+ * Assert the network prefix of a base32 address matches the expected networkId.
+ * Hex addresses have no network prefix, so they are not checked.
+ *
+ * @param {string|object} address
+ * @param {number|string|bigint} [networkId] - Skip the check if it is `undefined` or `null`
+ * @param {string} [message]
+ */
 function assertNetworkId(address, networkId, message = 'address networkId does not match expected networkId') {
-  if (address && networkId !== undefined && hasNetworkPrefix(address.toString())) {
+  if (address && networkId !== undefined && networkId !== null && hasNetworkPrefix(address.toString())) {
     const { netId } = decode(address.toString());
-    assert(netId === networkId, message);
+    assert(Number(netId) === Number(networkId), message);
   }
 }
 

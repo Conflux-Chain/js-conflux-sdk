@@ -164,7 +164,7 @@ class Conflux {
     if (!this.networkId) {
       console.warn('Conflux address: networkId is not set properly, please set it');
     }
-    return this.useHexAddressInParameter ? format.hexAddress(address) : format.address(address, this.networkId, this.useVerboseAddress);
+    return this.useHexAddressInParameter ? format.netHexAddress(this.networkId)(address) : format.address(address, this.networkId, this.useVerboseAddress);
   }
 
   /**

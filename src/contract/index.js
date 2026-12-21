@@ -27,6 +27,7 @@ class Contract {
    * @param {string} [options.address] - The address of the smart contract to call, can be added later using `contract.address = '0x1234...'`
    * @param {string} [options.bytecode] - The byte code of the contract, can be added later using `contract.constructor.code = '0x1234...'`
    * @param {boolean} [options.decodeByteToHex=false] - Whether decode bytes to hex string, default will decoe to Buffer.
+   * @param {boolean} [options.skipAddressPrefixCheck=false] - By default a contract created with a networkId rejects `address` arguments which are not valid Core Space addresses (0x0, 0x1 or 0x8 prefix). Set to true if the contract accepts eSpace addresses as `address` parameters, for example the `crossToEvm` method of the cross space bridge.
    * @param {import('../Conflux').Conflux} conflux - Conflux instance.
    * @return {object}
    *
@@ -135,11 +136,16 @@ class Contract {
       }
     }
    */
-  constructor({ abi, address, bytecode, decodeByteToHex }, conflux) {
+  constructor({ abi, address, bytecode, decodeByteToHex, skipAddressPrefixCheck = false }, conflux) {
     if (abi.length > 0 && typeof abi[0] === 'string') {
       abi = parseABIFromString(abi);
     }
     _feedAddressNetId(abi, conflux);
+    const networkId = conflux ? conflux.networkId : undefined;
+    _feedAddressInputChecks(abi, {
+      _checkAddressPrefix: Boolean(networkId) && !skipAddressPrefixCheck,
+      _expectedNetworkId: networkId,
+    });
     _feedByteOption(abi, decodeByteToHex);
     const abiTable = lodash.groupBy(abi, 'type');
     this.abi = new ContractABI(this); // XXX: Create a method named `abi` in solidity is a `Warning`.
@@ -154,7 +160,9 @@ class Contract {
     // method
     const methodArray = lodash.map(abiTable.function, fragment => new ContractMethod(fragment, this, conflux));
     lodash.forEach(lodash.groupBy(methodArray, 'name'), (array, name) => {
-      this[name] = array.length === 1 ? lodash.first(array) : new ContractMethodOverride(array, this, conflux);
+      if (name !== 'constructor') {
+        this[name] = array.length === 1 ? lodash.first(array) : new ContractMethodOverride(array, this, conflux);
+      }
 
       array.forEach(method => {
         this[method.type] = method;
@@ -165,7 +173,9 @@ class Contract {
     // event
     const eventArray = lodash.map(abiTable.event, fragment => new ContractEvent(fragment, this, conflux));
     lodash.forEach(lodash.groupBy(eventArray, 'name'), (array, name) => {
-      this[name] = array.length === 1 ? lodash.first(array) : new ContractEventOverride(array, this, conflux);
+      if (name !== 'constructor') {
+        this[name] = array.length === 1 ? lodash.first(array) : new ContractEventOverride(array, this, conflux);
+      }
 
       array.forEach(event => {
         this[event.type] = event;
@@ -196,6 +206,30 @@ function _feedAddressNetId(abi, conflux) {
       }
       if (meta.type === 'tuple') {
         _feedInfo(meta.components);
+      }
+    }
+  }
+}
+
+// Mark every `address` input, including those nested in arrays and tuples.
+// The options are always overwritten, because the same abi object can be shared by several contracts.
+function _feedAddressInputChecks(abi, checks) {
+  if (!abi) return;
+
+  for (const item of abi) {
+    if (['function', 'event', 'constructor'].indexOf(item.type) >= 0) {
+      _feedCheck(item.inputs);
+    }
+  }
+
+  function _feedCheck(items = []) {
+    for (const meta of items) {
+      const baseType = meta.type.split('[')[0];
+      if (baseType === 'address') {
+        Object.assign(meta, checks);
+      }
+      if (baseType === 'tuple') {
+        _feedCheck(meta.components);
       }
     }
   }
