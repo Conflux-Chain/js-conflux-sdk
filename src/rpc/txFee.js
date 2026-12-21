@@ -1,6 +1,9 @@
 const CONST = require('../CONST');
 const format = require('../util/format');
 
+// Double the base fee to allow for base fee increases before transaction inclusion.
+const BASE_FEE_MULTIPLIER = BigInt(2);
+
 function isDefined(value) {
   return value !== undefined && value !== null;
 }
@@ -53,7 +56,7 @@ async function populateEip1559Fees(tx, { getMaxPriorityFeePerGas, getBaseFeePerG
       throw new Error('Block baseFeePerGas is not available for EIP-1559 fee estimation');
     }
     const normalizedBaseFee = format.bigUInt(rawBaseFee);
-    maxFeePerGas = maxPriorityFeePerGas + normalizedBaseFee * BigInt(2);
+    maxFeePerGas = maxPriorityFeePerGas + normalizedBaseFee * BASE_FEE_MULTIPLIER;
   }
 
   if (maxFeePerGas < maxPriorityFeePerGas) {

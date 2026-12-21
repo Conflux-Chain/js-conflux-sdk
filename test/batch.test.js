@@ -687,6 +687,91 @@ describe('BatchRequester EIP-1559 fee handling', () => {
     await new Promise(resolve => setTimeout(resolve, 40));
     expect(callCount).toBeLessThanOrEqual(8);
   });
+
+  test('does not start block lookups if maxPriorityFeePerGas rejects while epochNumber is pending', async () => {
+    const { mockConflux, mockAccount } = createMockBatchConflux();
+    let resolveEpoch;
+    mockConflux.cfx.epochNumber.mockImplementation(
+      () => new Promise(resolve => { resolveEpoch = resolve; }),
+    );
+    mockConflux.cfx.maxPriorityFeePerGas.mockRejectedValue(new Error('priority fee RPC failed'));
+
+    const batch = new BatchRequester(mockConflux);
+    batch.addTransaction({
+      from: mockAccount.address,
+      to: targetAddress,
+      value: 1,
+      type: 2,
+    });
+
+    await expect(batch._prepareTxCommonInfo()).rejects.toThrow('priority fee RPC failed');
+    resolveEpoch(100);
+    await new Promise(resolve => setTimeout(resolve, 10));
+    expect(mockConflux.cfx.getBlockByEpochNumber).not.toHaveBeenCalled();
+  });
+
+  test('formats hex addresses in accessList for remote transactions with networkId and with useHexAddressInParameter', async () => {
+    const remoteFrom = 'cfxtest:aak2rra2njvd77ezwjvx04kkds9fzagfe6d5r8e957';
+    const hexTarget = format.hexAddress(targetAddress);
+
+    // Case 1: networkId set (base32 output)
+    const { mockConflux, batchSpy } = createMockBatchConflux();
+    const batchBase32 = new BatchRequester(mockConflux);
+    batchBase32.addTransaction({
+      from: remoteFrom,
+      to: hexTarget,
+      value: 1,
+      type: 1,
+      accessList: [{ address: hexTarget, storageKeys: [STORAGE_KEY] }],
+    });
+
+    await batchBase32.execute();
+
+    const sentBase32 = batchSpy.mock.calls[0][0][0];
+    expect(sentBase32.method).toEqual('cfx_sendTransaction');
+    expect(sentBase32.params[0].to).toEqual(targetAddress);
+    expect(sentBase32.params[0].accessList).toEqual([
+      { address: targetAddress, storageKeys: [STORAGE_KEY] },
+    ]);
+
+    // Case 2: useHexAddressInParameter: true (hex output)
+    const hexConflux = new Conflux({
+      url: 'http://localhost:12537',
+      networkId: 1,
+      useHexAddressInParameter: true,
+    });
+    jest.spyOn(hexConflux.cfx, 'epochNumber').mockResolvedValue(100);
+    jest.spyOn(hexConflux.cfx, 'gasPrice').mockResolvedValue(NETWORK_GAS_PRICE);
+    jest.spyOn(hexConflux.cfx, 'estimateGasAndCollateral').mockResolvedValue({
+      gasLimit: BigInt(21000),
+      storageCollateralized: BigInt(0),
+    });
+    const hexBatchSpy = jest.spyOn(hexConflux.provider, 'batch').mockResolvedValue([
+      `0x${'1'.padStart(64, '0')}`,
+    ]);
+
+    const batchHex = new BatchRequester(hexConflux);
+    batchHex.addTransaction({
+      from: remoteFrom,
+      to: targetAddress,
+      value: 1,
+      type: 1,
+      accessList: [
+        { address: hexTarget, storageKeys: [STORAGE_KEY] },
+        { address: targetAddress, storageKeys: [STORAGE_KEY] },
+      ],
+    });
+
+    await batchHex.execute();
+
+    const sentHex = hexBatchSpy.mock.calls[0][0][0];
+    expect(sentHex.method).toEqual('cfx_sendTransaction');
+    expect(sentHex.params[0].to).toEqual(hexTarget);
+    expect(sentHex.params[0].accessList).toEqual([
+      { address: hexTarget, storageKeys: [STORAGE_KEY] },
+      { address: hexTarget, storageKeys: [STORAGE_KEY] },
+    ]);
+  });
 });
 
 describe('BatchRequester local signing parameter stripping', () => {

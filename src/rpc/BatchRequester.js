@@ -223,14 +223,23 @@ class BatchRequester {
       }
     }
 
+    let stopped = false;
+
     const fetchEpochAndBlocks = async () => {
       if (needsEpochHeight) {
         const commonEpochHeight = await getEpochHeight();
+        if (stopped) {
+          return;
+        }
         for (const { draft } of txEntries) {
           if (!isDefined(draft.epochHeight)) {
             draft.epochHeight = commonEpochHeight;
           }
         }
+      }
+
+      if (stopped) {
+        return;
       }
 
       const epochsToFetch = [];
@@ -247,7 +256,6 @@ class BatchRequester {
 
       if (epochsToFetch.length > 0) {
         let nextIndex = 0;
-        let stopped = false;
         const workerCount = Math.min(BASE_FEE_FETCH_CONCURRENCY, epochsToFetch.length);
         await Promise.all(Array.from({ length: workerCount }, async () => {
           while (!stopped && nextIndex < epochsToFetch.length) {
@@ -265,11 +273,16 @@ class BatchRequester {
       }
     };
 
-    await Promise.all([
-      fetchEpochAndBlocks(),
-      needsGasPrice ? getGasPrice() : Promise.resolve(),
-      needsMaxPriorityFee ? getMaxPriorityFeePerGas() : Promise.resolve(),
-    ]);
+    try {
+      await Promise.all([
+        fetchEpochAndBlocks(),
+        needsGasPrice ? getGasPrice() : Promise.resolve(),
+        needsMaxPriorityFee ? getMaxPriorityFeePerGas() : Promise.resolve(),
+      ]);
+    } catch (err) {
+      stopped = true;
+      throw err;
+    }
 
     for (const { draft, isEip1559 } of txEntries) {
       if (isEip1559) {
