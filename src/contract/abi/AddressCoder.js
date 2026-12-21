@@ -14,6 +14,7 @@ class AddressCoder extends BaseCoder {
   constructor({ type, ...options }) {
     super({ ...options, type });
     this.networkId = options.networkId;
+    this._getNetworkId = options._getNetworkId;
     this._checkAddressPrefix = Boolean(options._checkAddressPrefix);
     this._getExpectedNetworkId = options._getExpectedNetworkId;
   }
@@ -24,8 +25,8 @@ class AddressCoder extends BaseCoder {
    */
   encode(address) {
     const expectedNetworkId = this._getExpectedNetworkId ? this._getExpectedNetworkId() : undefined;
-    addressUtil.assertNetworkId(address, expectedNetworkId, 'address argument\'s networkId does not match the contract\'s networkId');
-    const addressBuf = format.hexBuffer(format.hexAddress(address));
+    const decoded = addressUtil.decodeNetworkAddress(address, expectedNetworkId, 'address argument\'s networkId does not match the contract\'s networkId');
+    const addressBuf = decoded ? Buffer.from(decoded.hexAddress) : format.hexBuffer(format.hexAddress(address));
     if (this._checkAddressPrefix) {
       assert(validAddressPrefix(addressBuf), {
         message: 'invalid Core Space address prefix, set the contract option `skipAddressPrefixCheck` if an eSpace address is intended',
@@ -44,7 +45,8 @@ class AddressCoder extends BaseCoder {
   decode(stream) {
     const hexAddress = stream.read(40);
     const isConfluxAddress = hexAddress.startsWith('1') || hexAddress.startsWith('0') || hexAddress.startsWith('8');
-    return (isConfluxAddress && this.networkId) ? format.address(`0x${hexAddress}`, this.networkId) : format.hexAddress(`0x${hexAddress}`);
+    const networkId = this._getNetworkId ? this._getNetworkId() : this.networkId;
+    return (isConfluxAddress && networkId) ? format.address(`0x${hexAddress}`, networkId) : format.hexAddress(`0x${hexAddress}`);
   }
 }
 

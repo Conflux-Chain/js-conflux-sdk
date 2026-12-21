@@ -474,17 +474,24 @@ class CFX extends RPCMethodFactory {
       defaultGasPrice,
     } = this.conflux;
 
-    if (options.chainId === undefined) {
-      options.chainId = this.conflux.networkId;
-    }
+    let { networkId } = this.conflux;
 
     if (options.chainId === undefined) {
+      options.chainId = networkId;
+    }
+
+    // nonce, epochHeight and gas are read from the RPC, so the addresses must belong to its network,
+    // which can be different from the chainId passed in
+    const readFromRPC = ['chainId', 'nonce', 'epochHeight', 'gas', 'storageLimit'].some(key => options[key] === undefined);
+    if (!isDefined(networkId) && readFromRPC) {
       const status = await this.getStatus();
-      options.chainId = status.chainId;
+      networkId = status.networkId;
+      if (options.chainId === undefined) {
+        options.chainId = status.chainId;
+      }
     }
 
-    // nonce, epochHeight and gas are read from the RPC, so check with its networkId rather than the chainId passed in
-    assertTxNetworkId(options, isDefined(this.conflux.networkId) ? this.conflux.networkId : options.chainId);
+    assertTxNetworkId(options, isDefined(networkId) ? networkId : options.chainId);
 
     options.from = this._formatAddress(options.from);
 

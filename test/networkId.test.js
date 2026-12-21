@@ -75,6 +75,54 @@ describe('explicit chainId of another network', () => {
   });
 });
 
+describe('client without networkId', () => {
+  const status = networkId => ({ chainId: networkId, networkId, latestCheckpoint: 0, latestConfirmed: 0, latestState: 0, latestFinalized: 0, epochNumber: 1, blockNumber: 1, pendingTxNumber: 0, bestHash: `0x${'0'.repeat(64)}` });
+
+  test('uses the networkId of the RPC instead of the chainId passed in', async () => {
+    const conflux = new Conflux({ url: 'http://localhost:12537' });
+    const getStatus = jest.spyOn(conflux.cfx, 'getStatus').mockResolvedValue(status(1029));
+    const getNonce = jest.spyOn(conflux.advanced, 'getNextUsableNonce').mockResolvedValue(BigInt(1));
+    const populate = address => conflux.cfx.populateTransaction({ ...common, nonce: undefined, from: address, to: address, gasPrice: 1, type: 0, chainId: 1 });
+
+    await expect(populate(TESTNET_ADDRESS)).rejects.toThrow('`from` address\'s networkId does not match current RPC\'s networkId');
+    expect(getNonce).not.toHaveBeenCalled();
+    expect(getStatus).toHaveBeenCalledTimes(1);
+  });
+
+  test('does not call the RPC when nothing has to be read from it', async () => {
+    const conflux = new Conflux({ url: 'http://localhost:12537' });
+    const request = jest.spyOn(conflux.provider, 'request');
+    const tx = await conflux.cfx.populateTransaction({ ...common, from: TESTNET_ADDRESS, to: TESTNET_ADDRESS, gasPrice: 1, type: 0, chainId: 1 });
+    expect(tx.chainId).toEqual(1);
+    expect(request).not.toHaveBeenCalled();
+  });
+});
+
+test('AccessListEntry instances are checked with the networkId of the RPC', async () => {
+  const { conflux, account } = createConflux();
+  const { entries } = new AccessList([[TESTNET_ADDRESS, STORAGE_KEYS]]);
+  const message = '`accessList` address\'s networkId does not match current RPC\'s networkId';
+
+  await expect(conflux.cfx.populateAndSignTransaction({
+    ...common, from: account.address, to: HEX_ADDRESS, chainId: 1, type: 1, gasPrice: 1, accessList: entries,
+  })).rejects.toThrow(message);
+  await expect(conflux.cfx.estimateGasAndCollateral({ to: HEX_ADDRESS, accessList: entries })).rejects.toThrow(message);
+  await expect(conflux.cfx.sendTransaction({ from: HEX_ADDRESS, to: HEX_ADDRESS, accessList: entries })).rejects.toThrow(message);
+});
+
+test('contract decodes and encodes addresses with the current networkId', () => {
+  const abi = [{ type: 'function', name: 'f', inputs: [{ name: 'a', type: 'address' }], outputs: [{ name: 'b', type: 'address' }] }];
+  const conflux = new Conflux({ url: 'http://localhost:12537', networkId: 1 });
+  const contract = conflux.Contract({ abi });
+  const output = `0x${HEX_ADDRESS.slice(2).padStart(64, '0')}`;
+  expect(contract.f.decodeOutputs(output)).toEqual(TESTNET_ADDRESS);
+
+  conflux.networkId = 1029;
+  const decoded = contract.f.decodeOutputs(output);
+  expect(decoded).toEqual(MAINNET_ADDRESS);
+  expect(contract.f(decoded).data.slice(10)).toEqual(output.slice(2));
+});
+
 test('contract created before networkId is known', () => {
   const abi = [{ type: 'function', name: 'f', inputs: [{ name: 'a', type: 'address[]' }], outputs: [] }];
   const original = JSON.parse(JSON.stringify(abi));

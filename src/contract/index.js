@@ -145,7 +145,6 @@ class Contract {
     const networkId = conflux ? conflux.networkId : undefined;
     _feedAddressInputChecks(abi, {
       _checkAddressPrefix: Boolean(networkId) && !skipAddressPrefixCheck,
-      // read when encoding, because networkId can be updated after the contract is created
       _getExpectedNetworkId: () => (conflux ? conflux.networkId : undefined),
     });
     _feedByteOption(abi, decodeByteToHex);
@@ -192,7 +191,7 @@ class Contract {
 }
 
 function _feedAddressNetId(abi, conflux) {
-  if (!abi || !conflux || !conflux.networkId) return;
+  if (!abi || !conflux) return;
 
   for (const item of abi) {
     if (['function', 'event', 'constructor'].indexOf(item.type) >= 0) {
@@ -204,7 +203,7 @@ function _feedAddressNetId(abi, conflux) {
   function _feedInfo(items = []) {
     for (const meta of items) {
       if (meta.type === 'address') {
-        meta.networkId = conflux.networkId;
+        meta._getNetworkId = () => conflux.networkId; // networkId can be updated after the contract is created
       }
       if (meta.type === 'tuple') {
         _feedInfo(meta.components);

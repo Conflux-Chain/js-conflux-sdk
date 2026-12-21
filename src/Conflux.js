@@ -2,6 +2,7 @@ const CONST = require('./CONST');
 const { assert } = require('./util');
 const format = require('./util/format');
 const cfxFormat = require('./rpc/types/formatter');
+const { assertAccessListNetworkId } = require('./rpc/txNetwork');
 const providerFactory = require('./provider');
 const Wallet = require('./wallet');
 const Contract = require('./contract');
@@ -171,6 +172,7 @@ class Conflux {
    * @private
    */
   _formatCallTx(options) {
+    assertAccessListNetworkId(options && options.accessList, this.networkId);
     return cfxFormat.callTxAdvance(this.networkId, this.useHexAddressInParameter, this.useVerboseAddress)(options);
   }
 
