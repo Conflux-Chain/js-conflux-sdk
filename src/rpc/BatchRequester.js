@@ -30,7 +30,6 @@ class BatchRequester {
     this.decoders = [];
     this.txAddressChecks = [];
     this.requestFormatters = [];
-    this.formattedRequests = [];
     this.accountNextNonces = {};
     this.accountUsedNonces = {};
     this._resolvedNetworkId = undefined;
@@ -98,6 +97,11 @@ class BatchRequester {
         ...request,
         params: request.params[0] ? [snapshotTxOptions(request.params[0]), ...request.params.slice(1)] : [...request.params],
       };
+    } else if (request && request.method === SEND_RAW_TX_METHOD && Array.isArray(request.params)) {
+      request = {
+        ...request,
+        params: request.params.map(p => (Buffer.isBuffer(p) ? Buffer.from(p) : p)),
+      };
     }
     this.requests.push(request);
     this.decoders.push(decoder);
@@ -122,10 +126,27 @@ class BatchRequester {
     this.decoders = [];
     this.txAddressChecks = [];
     this.requestFormatters = [];
-    this.formattedRequests = [];
     this.accountNextNonces = {};
     this.accountUsedNonces = {};
     this._resolvedNetworkId = undefined;
+  }
+
+  /**
+   * Abort if the client's configured networkId was changed to a conflicting network while
+   * this batch execution is in progress.
+   * @private
+   */
+  _assertBatchNetwork(state) {
+    if (!state) {
+      return;
+    }
+    const live = this.conflux.networkId;
+    if (isDefined(state.resolvedNetworkId) && isDefined(live) && Number(live) !== Number(state.resolvedNetworkId)) {
+      throw new Error('Conflux networkId changed while batch execution was in progress');
+    }
+    if (isDefined(state.initialNetworkId) && (!isDefined(live) || Number(live) !== Number(state.initialNetworkId))) {
+      throw new Error('Conflux networkId changed while batch execution was in progress');
+    }
   }
 
   /**
@@ -134,27 +155,37 @@ class BatchRequester {
    * @example await batchRequester.execute();
    */
   async execute() {
-    // Snapshot the batch entries and decoding network at execution start so concurrent `add()` / `clear()`
-    // calls or later `networkId` changes can not inject unchecked requests or alter decoding.
+    // Snapshot the batch entries, nonce maps, and decoding network at execution start so concurrent
+    // `add()` / `clear()` calls or later `networkId` changes can not corrupt an in-flight batch.
     const decodeNetworkId = this.conflux.networkId;
     const state = {
       requests: [...this.requests],
+      originRequests: [...this.requests],
       decoders: [...this.decoders],
       txAddressChecks: [...this.txAddressChecks],
       requestFormatters: [...this.requestFormatters],
       formattedRequests: [],
+      initialNetworkId: this.conflux.networkId,
       resolvedNetworkId: undefined,
+      accountNextNonces: this.accountNextNonces,
+      accountUsedNonces: this.accountUsedNonces,
     };
 
     const _requests = [];
     await this._prepareTxCommonInfo(state);
+    this._assertBatchNetwork(state);
     await this._prepareTxNonce(state);
+    this._assertBatchNetwork(state);
     await this._prepareGasAndStorage(state);
+    this._assertBatchNetwork(state);
     // eslint-disable-next-line no-plusplus
     for (let i = 0; i < state.requests.length; i++) {
       if (state.formattedRequests[i]) {
-        // a fresh, wire-ready request built for the resolved network (without the `deferredFormat` marker)
-        _requests[i] = state.formattedRequests[i];
+        // a fresh, wire-ready request built for the resolved network (without the `deferredFormat` marker),
+        // preserving any caller-supplied JSON-RPC `id`
+        const formatted = state.formattedRequests[i];
+        const origin = state.requests[i];
+        _requests[i] = (origin && 'id' in origin) ? { id: origin.id, ...formatted } : formatted;
         continue; // eslint-disable-line no-continue
       }
       let req = state.requests[i];
@@ -165,9 +196,16 @@ class BatchRequester {
           const from = req.params[0].from;
           const account = await this.conflux.wallet.get(`${from}`);
           const signedTx = await account.signTransaction(req.params[0]);
-          // change method to cfx_sendRawTransaction
+          const signedRaw = signedTx.serialize();
+          // cache the signed raw transaction on the original queue entry so retrying execute()
+          // after a timeout re-submits the same signed bytes instead of re-signing with a new nonce
+          const originReq = state.originRequests[i];
+          if (originReq) {
+            originReq.method = SEND_RAW_TX_METHOD;
+            originReq.params = [signedRaw];
+          }
           req.method = SEND_RAW_TX_METHOD;
-          req.params = [signedTx.serialize()];
+          req.params = [signedRaw];
         } else {
           req.params[0] = this.conflux._formatCallTx(req.params[0], state.resolvedNetworkId);
         }
@@ -184,6 +222,7 @@ class BatchRequester {
       _requests[i] = req;
     }
 
+    this._assertBatchNetwork(state);
     // decode response
     const results = await this.conflux.provider.batch(_requests);
     return results.map((data, i) => {
@@ -197,7 +236,6 @@ class BatchRequester {
 
   async _prepareTxNonce(state = null) {
     const requests = state ? state.requests : this.requests;
-    const resolvedNetworkId = state ? state.resolvedNetworkId : this._resolvedNetworkId;
     // eslint-disable-next-line no-plusplus
     for (let i = 0; i < requests.length; i++) {
       const req = requests[i];
@@ -205,7 +243,7 @@ class BatchRequester {
       if (req.method === SEND_RAW_TX_METHOD) {
         // nonces are reserved per chain, so a raw transaction of another chain can not shift the nonces of this one
         const _tx = Transaction.decodeRaw(req.params[0]);
-        this._markNonceUsed(_tx.from, _tx.nonce, _tx.chainId);
+        this._markNonceUsed(_tx.from, _tx.nonce, _tx.chainId, state);
       }
 
       if (
@@ -217,11 +255,11 @@ class BatchRequester {
         // prepare nonce
         const { from, chainId } = req.params[0];
         let _nonce = req.params[0].nonce;
-        if (_nonce === undefined || _nonce === null || this._isNonceUsed(from, _nonce, chainId)) {
-          _nonce = await this._getNextNonce(from, chainId, resolvedNetworkId);
+        if (_nonce === undefined || _nonce === null || this._isNonceUsed(from, _nonce, chainId, state)) {
+          _nonce = await this._getNextNonce(from, chainId, state);
           req.params[0].nonce = _nonce;
         }
-        this._markNonceUsed(from, _nonce, chainId);
+        this._markNonceUsed(from, _nonce, chainId, state);
       }
     }
   }
@@ -292,6 +330,12 @@ class BatchRequester {
           params: req.params[0] ? [snapshotTxOptions(req.params[0]), ...req.params.slice(1)] : [...req.params],
         };
         requests[i] = req;
+      } else if (req.method === SEND_RAW_TX_METHOD && Array.isArray(req.params)) {
+        req = {
+          ...req,
+          params: req.params.map(p => (Buffer.isBuffer(p) ? Buffer.from(p) : p)),
+        };
+        requests[i] = req;
       }
       if (req.method === SEND_TX_METHOD && Array.isArray(req.params) && req.params[0]) {
         sendTxs.push(req.params[0]);
@@ -345,11 +389,8 @@ class BatchRequester {
 
     // requests built by `call.request` and `estimateGasAndCollateral.request` keep the original addresses
     // until the RPC network is known, so build the requests to submit now. The descriptors are not modified.
-    const formattedRequests = requestFormatters.map(formatRequest => (formatRequest ? formatRequest(networkId) : undefined));
     if (state) {
-      state.formattedRequests = formattedRequests;
-    } else {
-      this.formattedRequests = formattedRequests;
+      state.formattedRequests = requestFormatters.map(formatRequest => (formatRequest ? formatRequest(networkId) : undefined));
     }
 
     const txEntries = [];
@@ -528,25 +569,30 @@ class BatchRequester {
     }
   }
 
-  _effectiveNetworkId(resolvedNetworkId = this._resolvedNetworkId) {
-    return isDefined(this.conflux.networkId) ? this.conflux.networkId : resolvedNetworkId;
-  }
-
-  _markNonceUsed(from, nonce, chainId) {
-    from = this._nonceKey(from, chainId);
-    nonce = format.bigUInt(nonce);
-
-    if (!this.accountUsedNonces[from]) {
-      this.accountUsedNonces[from] = {};
+  _effectiveNetworkId(state = null) {
+    if (state) {
+      return isDefined(state.resolvedNetworkId) ? state.resolvedNetworkId : state.initialNetworkId;
     }
-    this.accountUsedNonces[from][nonce] = true;
+    return isDefined(this.conflux.networkId) ? this.conflux.networkId : this._resolvedNetworkId;
   }
 
-  _isNonceUsed(from, nonce, chainId) {
+  _markNonceUsed(from, nonce, chainId, state = null) {
+    const accountUsedNonces = state ? state.accountUsedNonces : this.accountUsedNonces;
     from = this._nonceKey(from, chainId);
     nonce = format.bigUInt(nonce);
 
-    return this.accountUsedNonces[from] && this.accountUsedNonces[from][nonce];
+    if (!accountUsedNonces[from]) {
+      accountUsedNonces[from] = {};
+    }
+    accountUsedNonces[from][nonce] = true;
+  }
+
+  _isNonceUsed(from, nonce, chainId, state = null) {
+    const accountUsedNonces = state ? state.accountUsedNonces : this.accountUsedNonces;
+    from = this._nonceKey(from, chainId);
+    nonce = format.bigUInt(nonce);
+
+    return accountUsedNonces[from] && accountUsedNonces[from][nonce];
   }
 
   /**
@@ -562,19 +608,22 @@ class BatchRequester {
     return isDefined(chainId) ? `${format.uInt(chainId)}:${hexAddress}` : hexAddress;
   }
 
-  async _getNextNonce(from, chainId, resolvedNetworkId = this._resolvedNetworkId) {
+  async _getNextNonce(from, chainId, state = null) {
+    this._assertBatchNetwork(state);
+    const accountNextNonces = state ? state.accountNextNonces : this.accountNextNonces;
+    const accountUsedNonces = state ? state.accountUsedNonces : this.accountUsedNonces;
     const key = this._nonceKey(from, chainId);
-    let _nonce = this.accountNextNonces[key];
+    let _nonce = accountNextNonces[key];
     if (_nonce === undefined) {
-      const rpcFrom = this.conflux._formatAddress(from, this._effectiveNetworkId(resolvedNetworkId));
+      const rpcFrom = this.conflux._formatAddress(from, this._effectiveNetworkId(state));
       _nonce = await this.conflux.advanced.getNextUsableNonce(rpcFrom);
     }
     //
-    while (this.accountUsedNonces[key] && this.accountUsedNonces[key][_nonce]) {
+    while (accountUsedNonces[key] && accountUsedNonces[key][_nonce]) {
       _nonce += BigInt(1);
     }
 
-    this.accountNextNonces[key] = _nonce + BigInt(1); // update next nonce
+    accountNextNonces[key] = _nonce + BigInt(1); // update next nonce
 
     return _nonce;
   }

@@ -2,9 +2,13 @@ const { assert } = require('./index');
 const { WORD_CHARS } = require('../CONST');
 
 class HexStream {
-  constructor(hex) {
+  constructor(hex, options) {
     this.string = hex;
     this.index = hex.startsWith('0x') ? 2 : 0;
+    if (options && typeof options === 'object' && 'networkId' in options) {
+      this._hasNetworkId = true;
+      this._networkId = options.networkId;
+    }
   }
 
   eof() {

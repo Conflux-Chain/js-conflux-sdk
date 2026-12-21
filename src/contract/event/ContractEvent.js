@@ -14,9 +14,11 @@ class ContractEvent extends EventCoder {
   call(...args) {
     const address = this.contract.address; // dynamic get `contract.address`
     // anonymous events do not emit their signature as topics[0]
-    const indexedTopics = this.encodeTopics(args);
+    const { value: indexedTopics, networkIds } = this.contract._collectArgNetworkIds
+      ? this.contract._collectArgNetworkIds(() => this.encodeTopics(args))
+      : { value: this.encodeTopics(args), networkIds: [] };
     const topics = this.anonymous ? indexedTopics : [this.signature, ...indexedTopics];
-    return new LogFilter({ address: [address], topics }, this);
+    return new LogFilter({ address: [address], topics }, this, networkIds);
   }
 }
 

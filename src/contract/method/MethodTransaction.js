@@ -1,4 +1,5 @@
 const Transaction = require('../../Transaction');
+const format = require('../../util/format');
 const { snapshotTxOptions } = require('../../rpc/txNetwork');
 
 /**
@@ -16,15 +17,30 @@ class MethodTransaction extends Transaction {
    * @private
    */
   _mergeOptions(options) {
-    const merged = { ...this, ...snapshotTxOptions(options) };
-    if (options && 'data' in options && merged.data !== this.data) {
-      if (Array.isArray(options._argNetworkIds) && options._argNetworkIds.length > 0) {
-        merged._argNetworkIds = [...options._argNetworkIds];
+    const opts = snapshotTxOptions(options);
+    const merged = { ...this, ...opts };
+    let dataChanged = false;
+    if (opts && 'data' in opts) {
+      if (opts.data === undefined || opts.data === null || this.data === undefined || this.data === null) {
+        dataChanged = opts.data !== this.data;
+      } else {
+        try {
+          dataChanged = format.hex(opts.data) !== format.hex(this.data);
+        } catch (e) {
+          dataChanged = true;
+        }
+      }
+    }
+    if (dataChanged) {
+      if (Array.isArray(opts._argNetworkIds) && opts._argNetworkIds.length > 0) {
+        merged._argNetworkIds = [...opts._argNetworkIds];
       } else {
         delete merged._argNetworkIds;
       }
-    } else if (Array.isArray(merged._argNetworkIds)) {
-      merged._argNetworkIds = [...merged._argNetworkIds];
+    } else if (Array.isArray(this._argNetworkIds) && this._argNetworkIds.length > 0) {
+      merged._argNetworkIds = [...this._argNetworkIds];
+    } else {
+      delete merged._argNetworkIds;
     }
     return merged;
   }

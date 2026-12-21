@@ -30,11 +30,7 @@ class BaseCoder {
   }
 
   decodeTopic(hex, options) {
-    const stream = new HexStream(hex);
-    if (options && typeof options === 'object' && 'networkId' in options) {
-      stream._hasNetworkId = true;
-      stream._networkId = options.networkId;
-    }
+    const stream = new HexStream(hex, options);
     return this.decode(stream);
   }
 }

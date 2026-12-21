@@ -1,6 +1,8 @@
+const Big = require('big.js');
 const { assertNetworkId, hasNetworkPrefix } = require('../util/address');
 const { assert } = require('../util');
 const format = require('../util/format');
+const JSBI = require('../util/jsbi');
 const { AccessList, AccessListEntry } = require('../primitives/AccessList');
 
 const verifiedRequestNetworks = new WeakMap();
@@ -126,18 +128,29 @@ function assertTxNetworkId(tx, networkId) {
 }
 
 /**
- * Copy a value that may be a mutable Buffer or an object whose `toString()` is an address,
- * like an `Account`, so the snapshot does not change with the caller's object.
- * Other objects (for example JSBI values of browser builds) are kept as they are,
- * because they are formatted by their own field formatter.
+ * Copy a value that may be a mutable Buffer, mutable numeric object (JSBI / Big),
+ * or an address/value object whose `toString()` yields a string (like `Account`),
+ * so the snapshot does not change with the caller's object while preserving JSBI/hex semantics.
  */
 function copyAddressValue(value) {
   if (Buffer.isBuffer(value)) {
     return Buffer.from(value);
   }
+  if (value instanceof JSBI) {
+    return JSBI.BigInt(value.toString());
+  }
+  if (value && typeof value === 'object' && value.constructor && value.constructor.name === 'JSBI' && typeof value.constructor.BigInt === 'function') {
+    return value.constructor.BigInt(value.toString());
+  }
+  if (value instanceof Big) {
+    return new Big(value.toString());
+  }
   if (value && typeof value === 'object' && typeof value.toString === 'function') {
     const str = value.toString();
-    if (typeof str === 'string' && (hasNetworkPrefix(str) || /^0x[0-9a-fA-F]{40}$/.test(str))) {
+    if (typeof str === 'string' && (hasNetworkPrefix(str) || /^0x[0-9a-fA-F]*$/.test(str))) {
+      return str;
+    }
+    if (typeof str === 'string' && /^-?\d+(\.0+)?$/.test(str) && !Array.isArray(value)) {
       return str;
     }
   }

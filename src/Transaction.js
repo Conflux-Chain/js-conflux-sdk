@@ -5,6 +5,7 @@ const format = require('./util/format');
 const cfxFormat = require('./rpc/types/formatter');
 const addressUtil = require('./util/address');
 const { AccessList } = require('./primitives/AccessList');
+const { assertArgNetworkIds } = require('./rpc/txNetwork');
 const {
   TXRLP_TYPE_PREFIX_2930,
   TXRLP_TYPE_PREFIX_1559,
@@ -213,6 +214,9 @@ class Transaction {
     }
     const expectedChainId = format.uInt(this.chainId);
     addressUtil.assertNetworkId(this.from, expectedChainId, '`from` address\'s networkId does not match transaction chainId');
+    if (networkId !== undefined && networkId !== null) {
+      assert(format.uInt(networkId) === expectedChainId, '`networkId` does not match transaction chainId');
+    }
     const privateKeyBuffer = format.hexBuffer(privateKey);
     const { r, s, v } = ecdsaSign(keccak256(this.encode(false)), privateKeyBuffer);
     this.r = format.hex(r);
@@ -220,7 +224,7 @@ class Transaction {
     this.v = v;
 
     const addressBuffer = privateKeyToAddress(privateKeyBuffer);
-    this.from = format.address(addressBuffer, networkId || this.chainId);
+    this.from = format.address(addressBuffer, (networkId !== undefined && networkId !== null) ? format.uInt(networkId) : expectedChainId);
 
     return this;
   }
@@ -281,11 +285,7 @@ class Transaction {
     if (this.accessList) {
       this.accessList.assertNetworkId(expectedChainId, '`accessList` address\'s networkId does not match transaction chainId');
     }
-    if (Array.isArray(this._argNetworkIds) && expectedChainId !== undefined && expectedChainId !== null) {
-      this._argNetworkIds.forEach(argNetId => {
-        assert(Number(argNetId) === Number(expectedChainId), 'address argument\'s networkId does not match transaction chainId');
-      });
-    }
+    assertArgNetworkIds(this._argNetworkIds, expectedChainId, 'address argument\'s networkId does not match transaction chainId');
 
     let raw;
     if (this.txType() === TRANSACTION_TYPE_LEGACY) { // legacy transaction

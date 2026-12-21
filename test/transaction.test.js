@@ -216,7 +216,7 @@ test('sign requires chainId', () => {
   expect(() => new Transaction({ ...tx2930Meta, chainId: undefined }).sign(KEY, networkId)).toThrow('`chainId` is required to sign a transaction');
 
   // an explicit chainId (including 0) is still accepted
-  expect(new Transaction({ ...metaWithoutChainId, chainId: 0 }).sign(KEY, networkId).r).toBeDefined();
+  expect(new Transaction({ ...metaWithoutChainId, chainId: 0 }).sign(KEY, 0).r).toBeDefined();
   expect(new Transaction({ ...metaWithoutChainId, chainId }).sign(KEY, networkId).serialize()).toEqual(rawTx);
 });
 

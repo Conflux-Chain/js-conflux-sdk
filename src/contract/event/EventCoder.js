@@ -120,12 +120,7 @@ class EventCoder {
       coder: this.fullName,
     });
 
-    const stream = new HexStream(data || '0x');
-    const hasNetworkOption = Boolean(options && typeof options === 'object' && 'networkId' in options);
-    if (hasNetworkOption) {
-      stream._hasNetworkId = true;
-      stream._networkId = options.networkId;
-    }
+    const stream = new HexStream(data || '0x', options);
     const notIndexedNamedTuple = this.dataCoder.decode(stream);
     assert(stream.eof(), {
       message: 'hex length too large',
@@ -140,7 +135,7 @@ class EventCoder {
       if (component.indexed) {
         const coder = this.inputCoders[index];
         const topic = topics[offset++]; // eslint-disable-line no-plusplus
-        return coder.decodeTopic(topic, hasNetworkOption ? options : undefined);
+        return coder.decodeTopic(topic, options);
       } else {
         const dataIndex = notIndexedOffset++; // eslint-disable-line no-plusplus
         return notIndexedNamedTuple[component.name || dataIndex];
