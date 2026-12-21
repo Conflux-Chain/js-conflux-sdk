@@ -21,9 +21,9 @@ class BytesCoder extends BaseCoder {
 
   constructor({ name, size, _decodeToHex }) {
     if (size !== undefined) {
-      assert(Number.isInteger(size) && size <= WORD_BYTES, {
+      assert(Number.isInteger(size) && size >= 1 && size <= WORD_BYTES, {
         message: 'invalid size',
-        expect: `integer && <=${WORD_BYTES}`,
+        expect: `integer && >=1 && <=${WORD_BYTES}`,
         got: size,
         coder: { name },
       });
@@ -43,18 +43,13 @@ class BytesCoder extends BaseCoder {
   encode(value) {
     value = format.bytes(value);
 
-    if (this.size !== undefined && this.size !== value.length) {
-      if (value.length < this.size) {
-        // if short than the expect size, auto complete it
-        value = Buffer.concat([value, Buffer.alloc(this.size - value.length)]);
-      } else {
-        assert(false, {
-          message: 'length not match',
-          expect: this.size,
-          got: value.length,
-          coder: this,
-        });
-      }
+    if (this.size !== undefined) {
+      assert(this.size === value.length, {
+        message: 'length not match',
+        expect: this.size,
+        got: value.length,
+        coder: this,
+      });
     }
 
     let buffer = alignBuffer(value, true);

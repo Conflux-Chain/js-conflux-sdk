@@ -1,4 +1,5 @@
 const { Transaction, format, sign } = require('../src');
+const rlp = require('../src/util/rlp');
 const KEY = require('./index').TEST_KEY;
 
 const ADDRESS = 'cfxtest:aasm4c231py7j34fghntcfkdt2nm9xv1tu6jd3r1s7';
@@ -141,6 +142,39 @@ test('starts with 0x00', () => {
   expect(transaction.serialize()).toEqual('0xf863df7f01825208940123456789012345678901234567890123456789808080018001a0bde07fe87c58cf83c50a4787c637a05a521d5f8372bd8acb207504e8af2daee4a0233f41b647de5846856106a8bc0fb67ba4dc3c184d328e565547928adedc8f3c');
 });
 
+test.each([
+  ['legacy', { type: 0, gasPrice: 1 }],
+  ['2930', { type: 1, gasPrice: 1, accessList: [] }],
+  ['1559', { type: 2, maxFeePerGas: 1, maxPriorityFeePerGas: 0, accessList: [] }],
+])('%s tx keeps a single zero byte data and encodes integer 0 as empty', (name, options) => {
+  const { gasPrice, ...common } = txMeta;
+  const signTx = data => {
+    const transaction = new Transaction({ ...common, ...options, data });
+    transaction.sign(KEY, networkId);
+    return transaction;
+  };
+
+  const zeroByte = signTx('0x00');
+  const empty = signTx('0x');
+  expect(zeroByte.hash).not.toEqual(empty.hash);
+
+  const decoded = Transaction.decodeRaw(zeroByte.serialize());
+  expect(decoded.data).toEqual('0x00');
+  expect(decoded.from).toEqual(zeroByte.from);
+  expect(decoded.serialize()).toEqual(zeroByte.serialize());
+  expect(Transaction.decodeRaw(empty.serialize()).data).toEqual('0x');
+
+  const prefixLength = zeroByte.typePrefix().length;
+  const [fields, v] = rlp.decode(format.hexBuffer(zeroByte.serialize()).slice(prefixLength));
+  const dataIndex = options.type === 2 ? 9 : 8;
+  expect(fields[0]).toHaveLength(0); // nonce
+  expect(fields[dataIndex - 4]).toHaveLength(0); // value
+  expect(fields[dataIndex - 3]).toHaveLength(0); // storageLimit
+  expect(fields[dataIndex - 2]).toHaveLength(0); // epochHeight
+  expect(fields[dataIndex]).toEqual(Buffer.from([0]));
+  expect(v).toHaveLength(zeroByte.v === 0 ? 0 : 1);
+});
+
 test('decodeRawTransaction', () => {
   const transaction = Transaction.decodeRaw(rawTx);
   expect(transaction.chainId).toEqual(1);
@@ -190,4 +224,79 @@ test('decodeRaw1559Tx', () => {
   expect(transaction.accessList.encode().length).toEqual(1);
   expect(transaction.maxFeePerGas).toEqual(BigInt(100));
   expect(transaction.maxPriorityFeePerGas).toEqual(BigInt(100));
+});
+
+test('sign requires chainId', () => {
+  const { chainId, ...metaWithoutChainId } = txMeta;
+
+  expect(() => new Transaction(metaWithoutChainId).sign(KEY, networkId)).toThrow('`chainId` is required to sign a transaction');
+  expect(() => new Transaction({ ...metaWithoutChainId, chainId: null }).sign(KEY, networkId)).toThrow('`chainId` is required to sign a transaction');
+  expect(() => new Transaction({ ...tx2930Meta, chainId: undefined }).sign(KEY, networkId)).toThrow('`chainId` is required to sign a transaction');
+
+  // an explicit chainId (including 0) is still accepted
+  expect(new Transaction({ ...metaWithoutChainId, chainId: 0 }).sign(KEY, networkId).r).toBeDefined();
+  expect(new Transaction({ ...metaWithoutChainId, chainId }).sign(KEY, networkId).serialize()).toEqual(rawTx);
+});
+
+test('Transaction.decodeRaw handles leading-zero r/s and round-trips identically', () => {
+  // Includes nonces that produce 31-byte RLP-encoded r (323) and s (79, 193, 250) with KEY
+  const nonces = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 79, 193, 250, 323];
+  let shortRCount = 0;
+  let shortSCount = 0;
+
+  for (const nonce of nonces) {
+    const tx = new Transaction({ ...txMeta, nonce });
+    tx.sign(KEY, networkId);
+    if (tx.r.startsWith('0x00')) {
+      shortRCount += 1;
+    }
+    if (tx.s.startsWith('0x00')) {
+      shortSCount += 1;
+    }
+
+    const raw = tx.serialize();
+    const decoded = Transaction.decodeRaw(raw);
+    expect(decoded.from).toEqual(ADDRESS);
+    expect(decoded.serialize()).toEqual(raw);
+  }
+
+  expect(shortRCount).toBeGreaterThan(0);
+  expect(shortSCount).toBeGreaterThan(0);
+});
+
+test('Transaction.decodeRaw rejects malformed r/s lengths, high-s, and invalid v', () => {
+  const SECP256K1_N = BigInt('0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141');
+  const tx = new Transaction(txMeta);
+  tx.sign(KEY, networkId);
+
+  // High-s signature
+  const sVal = BigInt(tx.s);
+  const highS = `0x${(SECP256K1_N - sVal).toString(16).padStart(64, '0')}`;
+  const highSTx = new Transaction({
+    ...txMeta,
+    r: tx.r,
+    s: highS,
+    v: tx.v === 0 ? 1 : 0,
+  });
+  expect(() => Transaction.decodeRaw(highSTx.serialize())).toThrow();
+
+  // Malformed 31-byte r + 33-byte s
+  const rBuf = format.hexBuffer(tx.r);
+  const sBuf = format.hexBuffer(tx.s);
+  const badLenTx = new Transaction({
+    ...txMeta,
+    r: format.hex(rBuf.slice(1)),
+    s: format.hex(Buffer.concat([Buffer.from([rBuf[0]]), sBuf])),
+    v: tx.v,
+  });
+  expect(() => Transaction.decodeRaw(badLenTx.serialize())).toThrow();
+
+  // Invalid v
+  const badVTx = new Transaction({
+    ...txMeta,
+    r: tx.r,
+    s: tx.s,
+    v: 2,
+  });
+  expect(() => Transaction.decodeRaw(badVTx.serialize())).toThrow();
 });

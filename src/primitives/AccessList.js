@@ -3,7 +3,7 @@ const format = require('../util/format');
 class AccessListEntry {
   constructor(address, storageKeys = []) {
     this.address = format.hexAddress(address);
-    this.storageKeys = storageKeys.map(format.hex);
+    this.storageKeys = storageKeys.map(format.hex64);
   }
 
   // encode to buffer for RLP encoding

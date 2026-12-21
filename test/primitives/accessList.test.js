@@ -36,3 +36,11 @@ test('AccessList encode', () => {
     [format.hexBuffer(TEST_ADDRESS), [format.hexBuffer(STORAGE_KEY3)]],
   ]);
 });
+
+test('AccessList storage key length validation', () => {
+  const key33Bytes = `0x${'ab'.repeat(33)}`;
+  expect(() => new AccessList([[TEST_ADDRESS, ['0x01']]])).toThrow('hex64');
+  expect(() => new AccessList([[TEST_ADDRESS, ['0x']]])).toThrow('hex64');
+  expect(() => new AccessList([[TEST_ADDRESS, [key33Bytes]]])).toThrow('hex64');
+  expect(() => new AccessList([[TEST_ADDRESS, [STORAGE_KEY3]]])).not.toThrow();
+});

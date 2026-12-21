@@ -43,23 +43,23 @@ const keystoreJson = account.encrypt('password');
 
 ## Sign message
 
-The `Message` class can be used to sign an arbitrary message. 
+Use `account.signMessage()` or `PersonalMessage` to sign arbitrary messages. Both apply the Conflux `personal_sign` prefix (`\x19Conflux Signed Message:\n<length>`) so message signatures cannot be replayed as transaction signatures.
 
 ```js
-const { Message } = require('js-conflux-sdk');
+const { PersonalMessage } = require('js-conflux-sdk');
 const privateKey = '0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'; // privateKey
-const messageHash = '0x592fa743889fc7f92ac2a37bb1f5ba1daf2a5c84741ca0e0061d243a2e6707ba';
+const account = conflux.wallet.addPrivateKey(privateKey);
 
-const signatureHexStr = Message.sign(privateKey, messageHash);
-const publicKey = Message.recover(signatureHexStr, messageHash);
-// Or you can build a Message instance
+// Sign via account (returns a PersonalMessage instance)
+const signed = await account.signMessage('Hello World');
+console.log(signed.signature, signed.hash, signed.from);
 
-const msg = new Message('hello world');
-console.log(msg.hash);
-msg.sign(privateKey, networkId);
-console.log(msg.r, msg.s, msg.v);
-console.log(msg.from);
+// Or sign and recover directly with PersonalMessage
+const signatureHexStr = PersonalMessage.sign(privateKey, 'Hello World');
+const publicKey = PersonalMessage.recover(signatureHexStr, 'Hello World');
 ```
+
+> **Security Warning**: The low-level `Message.sign(privateKey, messageHash)` and `Message.recover(signature, messageHash)` utilities operate on raw 32-byte hashes without any prefix. Do **not** use `Message` to sign arbitrary or third-party-provided data, because a raw signature over an unsigned transaction's RLP bytes is a valid transaction signature.
 
 ## HD Wallet
 

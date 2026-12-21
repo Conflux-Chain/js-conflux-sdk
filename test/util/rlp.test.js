@@ -1,10 +1,11 @@
 const lodash = require('lodash');
 const { format } = require('../../src');
-const { encode } = require('../../src/util/rlp');
+const { encode, decode } = require('../../src/util/rlp');
 
-test('zero', () => {
-  const value = format.hexBuffer(0);
-  expect(format.hex(encode(value))).toEqual('0x80');
+test('single zero byte', () => {
+  const value = Buffer.from([0]);
+  expect(format.hex(encode(value))).toEqual('0x00');
+  expect(decode(encode(value))).toEqual(value);
 });
 
 test('number', () => {
@@ -39,7 +40,7 @@ test('empty array', () => {
 
 test('short array', () => {
   const value = [Buffer.from('cat'), Buffer.from([0]), Buffer.from('dog')];
-  expect(format.hex(encode(value))).toEqual('0xc9836361748083646f67');
+  expect(format.hex(encode(value))).toEqual('0xc9836361740083646f67');
 });
 
 test('long array', () => {
