@@ -1,7 +1,9 @@
 const http = require('http');
 const { inspect } = require('util');
+const { server: WebSocketServer } = require('websocket');
 const providerFactory = require('../src/provider');
 const HttpProvider = require('../src/provider/HttpProvider');
+const WebSocketProvider = require('../src/provider/WebSocketProvider');
 const RPCError = require('../src/provider/RPCError');
 
 const HTTP_URL = 'http://main.confluxrpc.org';
@@ -133,6 +135,166 @@ describe('HttpProvider retry behavior', () => {
     const result = await provider.call('cfx_epochNumber');
     expect(result).toEqual('0x1');
     expect(postCount).toEqual(2);
+  });
+});
+
+describe('WebSocketProvider malformed frames', () => {
+  test('ignores non-JSON and null frames without crashing and serves subsequent requests', async () => {
+    const httpServer = http.createServer();
+    const wsServer = new WebSocketServer({
+      httpServer,
+      autoAcceptConnections: true,
+    });
+
+    wsServer.on('connect', connection => {
+      connection.on('message', message => {
+        const req = JSON.parse(message.utf8Data);
+        // Send malformed frames before the real JSON-RPC response
+        connection.sendUTF('not json');
+        connection.sendUTF('{"method":"cfx_sendTransaction","params":[{}, "super-secret-password"');
+        connection.sendUTF('null');
+        connection.sendUTF(JSON.stringify({
+          jsonrpc: '2.0',
+          id: req.id,
+          result: '0x2a',
+        }));
+      });
+    });
+
+    await new Promise(resolve => httpServer.listen(0, '127.0.0.1', resolve));
+
+    const errorLogs = [];
+    const emittedErrors = [];
+    const provider = new WebSocketProvider({
+      url: `ws://127.0.0.1:${httpServer.address().port}`,
+      timeout: 5000,
+      logger: {
+        info: () => undefined,
+        error: entry => errorLogs.push(entry),
+      },
+    });
+    provider.on('error', err => emittedErrors.push(err));
+
+    try {
+      const result = await provider.call('cfx_epochNumber');
+      expect(result).toEqual('0x2a');
+      expect(errorLogs.length).toEqual(2);
+      expect(errorLogs[0]).toEqual({
+        error: 'Failed to parse WebSocket JSON frame',
+        dataType: 'string',
+        dataLength: 8,
+      });
+      expect(errorLogs[1]).toEqual({
+        error: 'Failed to parse WebSocket JSON frame',
+        dataType: 'string',
+        dataLength: 69,
+      });
+      expect(JSON.stringify(errorLogs)).not.toContain('super-secret-password');
+      expect(emittedErrors.length).toEqual(2);
+      emittedErrors.forEach(err => {
+        expect(err).toBeInstanceOf(SyntaxError);
+        expect(err.message).toEqual('Failed to parse WebSocket JSON frame');
+      });
+    } finally {
+      await provider.close();
+      wsServer.shutDown();
+      await new Promise(resolve => httpServer.close(resolve));
+    }
+  });
+
+  test.each([
+    '{"params":null}',
+    '[{"params":null},null,1]',
+    '{"id":"error"}',
+    '{"id":["error"]}',
+    '{"id":{"toString":null}}',
+    '{"id":"message"}',
+    '{"id":"close"}',
+    '{"params":{"subscription":"error","result":"boom"}}',
+    '{"params":{"subscription":"close","result":1000}}',
+  ])('frame %s neither crashes nor triggers internal events', async frame => {
+    const httpServer = http.createServer();
+    const wsServer = new WebSocketServer({ httpServer, autoAcceptConnections: true });
+    wsServer.on('connect', connection => {
+      connection.on('message', message => {
+        const { id } = JSON.parse(message.utf8Data);
+        connection.sendUTF(frame);
+        connection.sendUTF(JSON.stringify({ params: { subscription: '0x1', result: 'event' } }));
+        connection.sendUTF(JSON.stringify({ jsonrpc: '2.0', id, result: '0x2a' }));
+      });
+    });
+    await new Promise(resolve => httpServer.listen(0, '127.0.0.1', resolve));
+
+    const provider = new WebSocketProvider({ url: `ws://127.0.0.1:${httpServer.address().port}`, timeout: 5000 });
+    const onClose = jest.fn();
+    const onSubscription = jest.fn();
+    provider.on('close', onClose);
+    provider.on('0x1', onSubscription);
+
+    try {
+      expect(await provider.call('cfx_epochNumber')).toEqual('0x2a');
+      expect(onSubscription).toHaveBeenCalledWith('event');
+      expect(onClose).not.toHaveBeenCalled();
+    } finally {
+      await provider.close();
+      wsServer.shutDown();
+      await new Promise(resolve => httpServer.close(resolve));
+    }
+  });
+
+  test('resolves batch requests with reserved caller-supplied ids without triggering internal events', async () => {
+    const httpServer = http.createServer();
+    const wsServer = new WebSocketServer({ httpServer, autoAcceptConnections: true });
+    wsServer.on('connect', connection => {
+      connection.on('message', message => {
+        const payload = JSON.parse(message.utf8Data);
+        connection.sendUTF(JSON.stringify(
+          payload.map(item => ({ jsonrpc: '2.0', id: item.id, result: `ok:${item.id}` })),
+        ));
+      });
+    });
+    await new Promise(resolve => httpServer.listen(0, '127.0.0.1', resolve));
+
+    const provider = new WebSocketProvider({ url: `ws://127.0.0.1:${httpServer.address().port}`, timeout: 5000 });
+    const onClose = jest.fn();
+    const onError = jest.fn();
+    provider.on('close', onClose);
+    provider.on('error', onError);
+
+    try {
+      const results = await provider.batch([
+        { id: 'close', method: 'cfx_epochNumber', params: [] },
+        { id: 'error', method: 'cfx_epochNumber', params: [] },
+      ]);
+      expect(results).toEqual(['ok:close', 'ok:error']);
+      expect(onClose).not.toHaveBeenCalled();
+      expect(onError).not.toHaveBeenCalled();
+    } finally {
+      await provider.close();
+      wsServer.shutDown();
+      await new Promise(resolve => httpServer.close(resolve));
+    }
+  });
+
+  test('cleans up pending entries and close listeners when requests time out', async () => {
+    const httpServer = http.createServer();
+    const wsServer = new WebSocketServer({ httpServer, autoAcceptConnections: true });
+    wsServer.on('connect', () => {
+      // Intentionally do not reply to trigger timeout
+    });
+    await new Promise(resolve => httpServer.listen(0, '127.0.0.1', resolve));
+
+    const provider = new WebSocketProvider({ url: `ws://127.0.0.1:${httpServer.address().port}`, timeout: 50 });
+
+    try {
+      await expect(provider.call('cfx_epochNumber')).rejects.toThrow('Timeout after 50 ms');
+      expect(provider._pending.size).toEqual(0);
+      expect(provider.listenerCount('close')).toEqual(0);
+    } finally {
+      await provider.close();
+      wsServer.shutDown();
+      await new Promise(resolve => httpServer.close(resolve));
+    }
   });
 });
 
