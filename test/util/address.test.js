@@ -1,4 +1,4 @@
-const { address } = require('../../src');
+const { address, format } = require('../../src');
 
 const MAINNET_ADDRESS = 'cfx:aak2rra2njvd77ezwjvx04kkds9fzagfe6ku8scz91';
 const TESTNET_ADDRESS = 'cfxtest:aak2rra2njvd77ezwjvx04kkds9fzagfe6d5r8e957';
@@ -27,4 +27,26 @@ test('ethAddressToCfxAddress', () => {
   expect(() => address.ethAddressToCfxAddress('0x1234')).toThrow();
   expect(() => address.ethAddressToCfxAddress('')).toThrow();
   expect(() => address.ethAddressToCfxAddress('0xZZZ')).toThrow();
+});
+
+test('rejects base32 addresses with characters outside the CIP-37 alphabet', () => {
+  const valid = format.address('0x1386b4185a223ef49592233b69291bbe5a80c527', 1029);
+  const bodyStart = valid.indexOf(':') + 1;
+  expect(address.isValidCfxAddress(valid)).toEqual(true);
+
+  for (const char of ['i', 'l', 'o', 'q']) {
+    for (let i = bodyStart; i < valid.length; i += 1) {
+      const invalid = `${valid.slice(0, i)}${char}${valid.slice(i + 1)}`;
+      expect(address.isValidCfxAddress(invalid)).toEqual(false);
+      expect(() => format.address(invalid)).toThrow();
+    }
+  }
+});
+
+test('decodeCfxAddress returns hexAddress as Buffer', () => {
+  const { hexAddress, netId, type } = address.decodeCfxAddress(MAINNET_ADDRESS);
+  expect(Buffer.isBuffer(hexAddress)).toEqual(true);
+  expect(hexAddress.toString('hex')).toEqual('1386b4185a223ef49592233b69291bbe5a80c527');
+  expect(netId).toEqual(1029);
+  expect(type).toEqual('user');
 });

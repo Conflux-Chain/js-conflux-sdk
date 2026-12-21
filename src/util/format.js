@@ -17,6 +17,8 @@ function toHex(value) {
     hex = `0x${value.toString(16)}`;
   } else if (Buffer.isBuffer(value)) {
     hex = `0x${value.toString('hex')}`;
+  } else if (value instanceof Uint8Array) {
+    hex = `0x${Buffer.from(value).toString('hex')}`;
   } else if (lodash.isBoolean(value)) {
     hex = value ? '0x01' : '0x00';
   } else if (value === null) {
