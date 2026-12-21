@@ -1,4 +1,4 @@
-const { alignBuffer, awaitTimeout } = require('../../src/util');
+const { alignBuffer, awaitTimeout, validAddressPrefix } = require('../../src/util');
 const format = require('../../src/util/format');
 
 function sleep(ms) {
@@ -30,4 +30,14 @@ test('awaitTimeout', async () => {
   expect(result).toEqual(undefined);
 
   await expect(awaitTimeout(sleep(100), 10)).rejects.toThrow('Timeout');
+});
+
+test('validAddressPrefix', () => {
+  expect(validAddressPrefix(Buffer.alloc(0))).toEqual(false);
+  expect(validAddressPrefix(null)).toEqual(false);
+  expect(validAddressPrefix(undefined)).toEqual(false);
+  expect(validAddressPrefix(Buffer.from([0x10]))).toEqual(true);
+  expect(validAddressPrefix(Buffer.from([0x80]))).toEqual(true);
+  expect(validAddressPrefix(Buffer.from([0x00]))).toEqual(true);
+  expect(validAddressPrefix(Buffer.from([0x20]))).toEqual(false);
 });

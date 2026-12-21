@@ -1,7 +1,18 @@
 # change log
 
-## v2.7.0
+## v2.8.0 (Unreleased)
 
+* **BREAKING**: `Account.prototype.signMessage()` (and `PrivateKeyAccount.prototype.signMessage()`) now returns a `PersonalMessage` signed with the Conflux `personal_sign` prefix (`\x19Conflux Signed Message:\n<length>`) instead of an unprefixed `Message`, preventing raw message signatures from being replayed as transaction signatures.
+  * Signatures produced by `account.signMessage()` will change. Callers verifying these signatures must switch from `Message.recover()` to `PersonalMessage.recover()`.
+  * `Message.sign()` and `Message.recover()` remain available as low-level 32-byte hash utilities and should not be used on untrusted third-party data.
+* **BREAKING**: `BytesCoder` now strictly enforces Solidity ABI fixed-size `bytesN` constraints (`1 <= N <= 32`):
+  * Rejects invalid `bytes0` definitions in the `BytesCoder` constructor.
+  * Rejects fixed-size `bytesN` inputs whose byte length does not equal `N` instead of silently right-padding shorter inputs with zero bytes. Callers that previously relied on implicit right zero-padding must explicitly pad inputs to `N` bytes.
+
+* **BREAKING**: Contracts created with a `networkId` now reject `address` arguments (including those nested in arrays and tuples) which are not valid Core Space addresses (`0x0`, `0x1` or `0x8` prefix).
+  * Set `skipAddressPrefixCheck: true` in the `conflux.Contract()` options if the contract accepts eSpace addresses as `address` parameters, for example `crossToEvm` of the cross space bridge.
+* **BREAKING**: `sign.decrypt()` (and `PrivateKeyAccount.decrypt()` / `Wallet.prototype.addKeystore()`) now rejects weak `scrypt` keystores (`n < 1024` or decoded `salt` shorter than 16 bytes) by default and rejects non-string `keystore.address` values.
+  * Pass `{ allowWeakKdf: true }` to `sign.decrypt(keystore, password, { allowWeakKdf: true })`, `PrivateKeyAccount.decrypt(keystore, password, networkId, { allowWeakKdf: true })`, or `wallet.addKeystore(keystore, password, { allowWeakKdf: true })` to import legacy weak keystores.
 * Upgrade `@conflux-dev/conflux-address-js` to `2.1.0`. SDK address formatting, wallet, contract, access-list, and transaction APIs remain compatible with the new byte-array address decode result. If you call `address.decodeCfxAddress()` directly, note that `hexAddress` is now byte-like (`Uint8Array`); normalize it with `Buffer.from(hexAddress)` if you need a Buffer or hex string.
 
 ## v2.6.0

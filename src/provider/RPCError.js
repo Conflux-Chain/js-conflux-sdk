@@ -3,17 +3,21 @@ const format = require('../util/format');
 
 const INVALID_PARAMS = 'Invalid params:';
 const INVALID_PARAMETERS = 'Invalid parameters:';
+const DEFAULT_ERROR_MESSAGE = 'Unknown RPC error';
+const REVERT_ERROR_SELECTOR = '0x08c379a0';
+
 class RPCError extends Error {
   constructor(object, payload = {}) {
-    supplementErrorInfo(object, payload);
-    super(object);
-    Object.assign(this, object);
+    const normalized = normalizeErrorObject(object);
+    supplementErrorInfo(normalized, payload);
+    super(normalized.message);
+    Object.assign(this, normalized);
     Object.assign(this, payload);
   }
 
   // return the parameter error detail, return null if it is not an Invalid params error
   paramsErrorDetail() {
-    if (this.code !== -32602) return null;
+    if (this.code !== -32602 || typeof this.message !== 'string') return null;
     if (this.message === 'Invalid params' && typeof this.data === 'string' && this.data) {
       return sanitizeParamsErrorDetail(this.data);
     }
@@ -29,13 +33,28 @@ class RPCError extends Error {
 
 module.exports = RPCError;
 
+function normalizeErrorObject(object) {
+  if (typeof object === 'string') {
+    return { message: object || DEFAULT_ERROR_MESSAGE };
+  }
+  if (!object || typeof object !== 'object' || Array.isArray(object)) {
+    return { message: DEFAULT_ERROR_MESSAGE };
+  }
+  const normalized = { ...object };
+  normalized.message = typeof object.message === 'string' ? object.message : DEFAULT_ERROR_MESSAGE;
+  return normalized;
+}
+
 // Remove extra outer double quotes
 function sanitizeParamsErrorDetail(detail) {
-  if (detail[0] === '"' && detail[detail.length - 1] === '"') {
-    return JSON.parse(detail);
-  } else {
-    return detail;
+  if (detail.length >= 2 && detail[0] === '"' && detail[detail.length - 1] === '"') {
+    try {
+      return JSON.parse(detail);
+    } catch (e) {
+      return detail;
+    }
   }
+  return detail;
 }
 
 function supplementErrorInfo(object, payload) {
@@ -44,12 +63,12 @@ function supplementErrorInfo(object, payload) {
     object.data = 'You should connect a node with version 1.1.1 or pass a valid hex value';
     return;
   }
-  if (object.message === 'Method not found' && payload.method === 'cfx_sendTransaction') {
+  if (object.message === 'Method not found' && payload && payload.method === 'cfx_sendTransaction') {
     object.message = `${object.message} Can't find 'from' in cfx.wallet, check 'error.data' for detail`;
     object.data = 'Please use cfx.wallet.addPrivateKey() to add a account before call cfx.sendTransaction()';
   }
-  // decode hex encoded error message
-  if (isHexString(object.data)) {
+  // decode hex encoded error message, keeping ABI-encoded Error(string) revert data as hex
+  if (isHexString(object.data) && !object.data.toLowerCase().startsWith(REVERT_ERROR_SELECTOR)) {
     object.data = format.hexBuffer(object.data).toString();
   }
 }

@@ -1,6 +1,20 @@
 const Websocket = require('websocket').w3cwebsocket;
 const BaseProvider = require('./BaseProvider');
-const { awaitTimeout } = require('../util');
+
+// Events used by the provider itself or by EventEmitter, a remote frame must not be able to trigger them
+const RESERVED_EVENTS = new Set(['message', 'error', 'close', 'newListener', 'removeListener']);
+
+function sanitizeWsUrl(url) {
+  try {
+    const parsed = new URL(url);
+    if (parsed.origin && parsed.origin !== 'null') {
+      return parsed.origin;
+    }
+    return parsed.host ? `${parsed.protocol}//${parsed.host}` : null;
+  } catch (e) {
+    return null;
+  }
+}
 
 /**
  * Websocket protocol json rpc provider.
@@ -26,9 +40,31 @@ class WebSocketProvider extends BaseProvider {
     this.websocketOptions = options;
 
     this.client = null;
+    this._pending = new Map();
 
     this.on('message', json => {
-      const data = JSON.parse(json);
+      let data;
+      try {
+        data = JSON.parse(json);
+      } catch (e) {
+        let dataType = typeof json;
+        let dataLength;
+        if (typeof json === 'string') {
+          dataLength = json.length;
+        } else if (json && typeof json.byteLength === 'number') {
+          dataType = 'binary';
+          dataLength = json.byteLength;
+        }
+        this.logger.error({
+          error: 'Failed to parse WebSocket JSON frame',
+          dataType,
+          dataLength,
+        });
+        if (this.listenerCount('error') > 0) {
+          this.emit('error', new SyntaxError('Failed to parse WebSocket JSON frame'));
+        }
+        return;
+      }
       if (Array.isArray(data)) {
         data.forEach(each => this._onData(each));
       } else {
@@ -42,37 +78,81 @@ class WebSocketProvider extends BaseProvider {
       const client = new Websocket(url, protocols, origin, headers, requestOptions, clientConfig);
       client.onopen = () => resolve(client);
       client.onerror = e => {
-        this.emit('error', e);
-        reject(new Error(`connect to "${url}" failed`));
+        if (this.listenerCount('error') > 0) {
+          this.emit('error', e);
+        }
+        const safeUrl = sanitizeWsUrl(url);
+        reject(new Error(safeUrl ? `connect to "${safeUrl}" failed` : 'connect failed'));
       };
       client.onmessage = ({ data }) => this.emit('message', data);
       client.onclose = ({ code, reason }) => this.emit('close', code, reason);
     });
   }
 
-  _onData(data = {}) {
-    const { id, params: { subscription, result } = {} } = data;
-    if (id) {
-      this.emit(id, data);
-    } else if (subscription) {
-      this.emit(subscription, result);
+  _onData(data) {
+    if (!data || typeof data !== 'object') {
+      return;
     }
+    const { id, params } = data;
+    if (id !== undefined && id !== null) {
+      const listeners = this._pending.get(id);
+      if (listeners) {
+        [...listeners].forEach(onData => onData(data));
+      }
+      return;
+    }
+    const { subscription, result } = params && typeof params === 'object' ? params : {};
+    if (
+      !subscription
+      || (typeof subscription !== 'string' && typeof subscription !== 'number')
+      || RESERVED_EVENTS.has(String(subscription))
+    ) {
+      return;
+    }
+    this.emit(subscription, result);
   }
 
-  _awaitId(id) {
+  _awaitId(id, timeout = this.timeout) {
     return new Promise((resolve, reject) => {
-      const onClose = (code, message) => {
-        this.removeAllListeners(id);
+      const timeoutError = new Error(`Timeout after ${timeout} ms`);
+      let onClose;
+      let onData;
+      let timer;
+
+      const cleanup = () => {
+        clearTimeout(timer);
+        const listeners = this._pending.get(id);
+        if (listeners) {
+          listeners.delete(onData);
+          if (listeners.size === 0) {
+            this._pending.delete(id);
+          }
+        }
+        this.removeListener('close', onClose);
+      };
+
+      onClose = (code, message) => {
+        cleanup();
         reject(new Error(message));
       };
 
-      const onData = data => {
-        this.removeListener('close', onClose);
+      onData = data => {
+        cleanup();
         resolve(data);
       };
 
+      timer = setTimeout(() => {
+        cleanup();
+        reject(timeoutError);
+      }, timeout);
+
       this.once('close', onClose);
-      this.once(id, onData);
+      let listeners = this._pending.get(id);
+      if (!listeners) {
+        listeners = new Set();
+        this._pending.set(id, listeners);
+      }
+      listeners.add(onData);
     });
   }
 
@@ -97,15 +177,13 @@ class WebSocketProvider extends BaseProvider {
   async _request(data) {
     await this._send(JSON.stringify(data));
 
-    return await awaitTimeout(this._awaitId(data.id), this.timeout) || {};
+    return await this._awaitId(data.id, this.timeout) || {};
   }
 
   async _requestBatch(dataArray) {
     await this._send(JSON.stringify(dataArray));
 
-    return Promise.all(dataArray.map(async data => {
-      return awaitTimeout(this._awaitId(data.id), this.timeout); // timeout for each request
-    }));
+    return Promise.all(dataArray.map(data => this._awaitId(data.id, this.timeout)));
   }
 
   async close() {

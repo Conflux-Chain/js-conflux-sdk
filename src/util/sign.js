@@ -166,6 +166,26 @@ function ecdsaSign(hash, privateKey) {
   };
 }
 
+const SECP256K1_HALF_N = Buffer.from(
+  '7fffffffffffffffffffffffffffffff5d576e7357a4501ddfe92f46681b20a0',
+  'hex',
+);
+
+function padScalar32(buf, name) {
+  if (!Buffer.isBuffer(buf)) {
+    throw new Error(`Invalid signature ${name}: expected Buffer`);
+  }
+  if (buf.length > 32) {
+    throw new Error(`Invalid signature ${name} length ${buf.length}: expected at most 32 bytes`);
+  }
+  if (buf.length === 32) {
+    return buf;
+  }
+  const padded = Buffer.alloc(32, 0);
+  buf.copy(padded, 32 - buf.length);
+  return padded;
+}
+
 /**
  * Recover ecdsa
  *
@@ -185,13 +205,26 @@ function ecdsaSign(hash, privateKey) {
  <Buffer 0d b9 e0 02 85 67 52 28 8b ef 47 60 fa 67 94 ec 83 a8 53 b9>
  */
 function ecdsaRecover(hash, { r, s, v }) {
-  const senderPublic = secp256k1.recover(hash, Buffer.concat([r, s]), v);
+  if (v !== 0 && v !== 1) {
+    throw new Error(`Invalid recovery id ${v}: expected 0 or 1`);
+  }
+  const rBuf = padScalar32(r, 'r');
+  const sBuf = padScalar32(s, 's');
+  if (Buffer.compare(sBuf, SECP256K1_HALF_N) > 0) {
+    throw new Error('Invalid signature s: high-s value is not allowed');
+  }
+  const senderPublic = secp256k1.recover(hash, Buffer.concat([rBuf, sBuf]), v);
   return secp256k1.publicKeyConvert(senderPublic, false).slice(1);
 }
 
 // ----------------------------------------------------------------------------
+// RFC 4122 version 4 UUID: set the version (4) and variant (10xx) bits
 function uuidV4() {
-  return [4, 2, 2, 2, 6].map(randomBuffer).map(v => v.toString('hex')).join('-');
+  const bytes = randomBuffer(16);
+  bytes[6] = (bytes[6] & 0x0f) | 0x40; // eslint-disable-line no-bitwise
+  bytes[8] = (bytes[8] & 0x3f) | 0x80; // eslint-disable-line no-bitwise
+  const hex = bytes.toString('hex');
+  return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-');
 }
 
 /**
@@ -253,11 +286,35 @@ function encrypt(privateKey, password) {
   };
 }
 
+// Constant-time Buffer comparison compatible with both Node.js and crypto-browserify
+function timingSafeBufferEqual(a, b) {
+  if (a.length !== b.length) {
+    return false;
+  }
+  if (typeof crypto.timingSafeEqual === 'function') {
+    return crypto.timingSafeEqual(a, b);
+  }
+  let diff = 0;
+  for (let i = 0; i < a.length; i += 1) {
+    diff |= a[i] ^ b[i]; // eslint-disable-line no-bitwise
+  }
+  return diff === 0;
+}
+
+const MIN_SCRYPT_N = 1024;
+const MIN_SCRYPT_SALT_BYTES = 16;
+const MAX_SCRYPT_DKLEN = 64;
+const MAX_SCRYPT_N = 2 ** 20; // 1,048,576 (accepts standard geth N=262144 and stays within 32-bit int)
+const MAX_SCRYPT_R = 64;
+const MAX_SCRYPT_P = 64;
+const MAX_SCRYPT_COST = 1024 * 1024 * 1024; // 1 GiB upper bound on combined memory/CPU work (128 * n * r * p)
+
 /**
  * Decrypt account encrypt info.
  *
  * @param {object} keystoreV3
  * @param {number} keystoreV3.version
+ * @param {string} [keystoreV3.address]
  * @param {object} keystoreV3.crypto
  * @param {string} keystoreV3.crypto.ciphertext
  * @param {object} keystoreV3.crypto.cipherparams
@@ -272,6 +329,8 @@ function encrypt(privateKey, password) {
  * @param {number} keystoreV3.crypto.kdfparams.p
  * @param {string} keystoreV3.crypto.mac
  * @param {string|Buffer} password
+ * @param {object} [options]
+ * @param {boolean} [options.allowWeakKdf=false] - Allow decrypting keystores with scrypt `n < 1024` or `salt` shorter than 16 bytes
  * @return {Buffer} Buffer of private key
  *
  * @example
@@ -298,6 +357,7 @@ function encrypt(privateKey, password) {
  */
 function decrypt({
   version,
+  address,
   crypto: {
     ciphertext,
     cipherparams: { iv },
@@ -306,12 +366,36 @@ function decrypt({
     kdfparams: { dklen, salt, n, r, p },
     mac,
   },
-}, password) {
+}, password, options = {}) {
+  const allowWeakKdf = Boolean(options && options.allowWeakKdf === true);
+
   if (version !== 3) {
     throw new Error('Not a valid V3 wallet');
   }
+  if (address !== undefined && address !== null && address !== '' && typeof address !== 'string') {
+    throw new Error(`Invalid keystore address type "${typeof address}", expected string`);
+  }
   if (kdf !== 'scrypt') {
     throw new Error(`Unsupported kdf "${kdf}", only support "scrypt"`);
+  }
+  if (cipher !== 'aes-128-ctr') {
+    throw new Error(`Unsupported cipher "${cipher}", only support "aes-128-ctr"`);
+  }
+  if (!Number.isInteger(dklen) || dklen < 32 || dklen > MAX_SCRYPT_DKLEN) {
+    throw new Error(`Invalid kdfparams.dklen "${dklen}", must be an integer between 32 and ${MAX_SCRYPT_DKLEN}`);
+  }
+  if (
+    !Number.isInteger(n) || n <= 1 || n > MAX_SCRYPT_N || (n & (n - 1)) !== 0 // eslint-disable-line no-bitwise
+    || !Number.isInteger(r) || r <= 0 || r > MAX_SCRYPT_R
+    || !Number.isInteger(p) || p <= 0 || p > MAX_SCRYPT_P
+    || 128 * n * r * p > MAX_SCRYPT_COST
+  ) {
+    throw new Error('Invalid scrypt kdfparams');
+  }
+  if (!allowWeakKdf && n < MIN_SCRYPT_N) {
+    throw new Error(
+      `Weak scrypt kdfparams.n "${n}", minimum is ${MIN_SCRYPT_N} (pass { allowWeakKdf: true } to override)`,
+    );
   }
 
   password = Buffer.from(password);
@@ -320,11 +404,46 @@ function decrypt({
   salt = Buffer.from(salt, 'hex');
   mac = Buffer.from(mac, 'hex');
 
+  if (!allowWeakKdf && salt.length < MIN_SCRYPT_SALT_BYTES) {
+    throw new Error(
+      `Weak scrypt kdfparams.salt length ${salt.length} bytes, minimum is ${MIN_SCRYPT_SALT_BYTES} bytes (pass { allowWeakKdf: true } to override)`,
+    );
+  }
+
+  if (ciphertext.length !== 32) {
+    throw new Error(`Invalid ciphertext length ${ciphertext.length}, expected 32 bytes`);
+  }
+  if (iv.length !== 16) {
+    throw new Error(`Invalid iv length ${iv.length}, expected 16 bytes`);
+  }
+  if (mac.length !== 32) {
+    throw new Error(`Invalid mac length ${mac.length}, expected 32 bytes`);
+  }
+
   const derived = scrypt(password, salt, n, r, p, dklen);
-  if (!keccak256(Buffer.concat([derived.slice(16, 32), ciphertext])).equals(mac)) {
+  const derivedMac = keccak256(Buffer.concat([derived.slice(16, 32), ciphertext]));
+  if (!timingSafeBufferEqual(derivedMac, mac)) {
     throw new Error('Key derivation failed, possibly wrong password!');
   }
-  return crypto.createDecipheriv(cipher, derived.slice(0, 16), iv).update(ciphertext);
+
+  const decipher = crypto.createDecipheriv(cipher, derived.slice(0, 16), iv);
+  const privateKey = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
+
+  if (privateKey.length !== 32) {
+    throw new Error(`Invalid decrypted private key length ${privateKey.length}, expected 32 bytes`);
+  }
+
+  if (typeof address === 'string' && address.length > 0) {
+    const expectedAddress = address.toLowerCase().replace(/^0x/, '');
+    const publicKey = privateKeyToPublicKey(privateKey);
+    const ethAddress = keccak256(publicKey).slice(-20).toString('hex');
+    const cfxAddress = publicKeyToAddress(publicKey).toString('hex');
+    if (expectedAddress !== ethAddress && expectedAddress !== cfxAddress) {
+      throw new Error('Keystore address does not match decrypted private key');
+    }
+  }
+
+  return privateKey;
 }
 
 module.exports = {

@@ -70,7 +70,12 @@ class Wallet extends Map {
     address = format.address(address, this.networkId);
 
     assert(!this.has(address), `Wallet already has account "${address}"`);
-    assert(account instanceof Account, `value not instance of Account, got ${account}`);
+    assert(account instanceof Account, `value not instance of Account, got ${typeof account}`);
+    const accountAddress = format.address(account.address, this.networkId);
+    assert(
+      address === accountAddress,
+      `address "${address}" does not match account.address "${accountAddress}"`,
+    );
     return super.set(address, account);
   }
 
@@ -112,10 +117,12 @@ class Wallet extends Map {
   /**
    * @param {object} keystore - Keystore version 3 object.
    * @param {string|Buffer} password - Password for keystore to decrypt with.
+   * @param {object} [options] - Decryption options
+   * @param {boolean} [options.allowWeakKdf=false] - Allow decrypting keystores with scrypt `n < 1024` or `salt` shorter than 16 bytes
    * @return {PrivateKeyAccount}
    */
-  addKeystore(keystore, password) {
-    const account = PrivateKeyAccount.decrypt(keystore, password, this.networkId);
+  addKeystore(keystore, password, options) {
+    const account = PrivateKeyAccount.decrypt(keystore, password, this.networkId, options);
     this.set(account.address, account);
     return account;
   }

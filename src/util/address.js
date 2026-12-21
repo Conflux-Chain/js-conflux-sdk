@@ -112,6 +112,9 @@ function ethChecksumAddress(address) {
  * @return {string}
  */
 function ethAddressToCfxAddress(address) {
+  if (typeof address !== 'string' || !/^0x[0-9a-f]{40}$/i.test(address)) {
+    throw new Error(`Invalid Ethereum address "${address}"`);
+  }
   return `0x1${address.toLowerCase().slice(3)}`;
 }
 

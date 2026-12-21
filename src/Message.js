@@ -1,13 +1,23 @@
 const { keccak256, ecdsaSign, ecdsaRecover, publicKeyToAddress } = require('./util/sign');
 const format = require('./util/format');
 
-/** Class provide message sign utilities. */
+/**
+ * Low-level message signing utilities for raw 32-byte hashes.
+ *
+ * WARNING: `Message` hashes and signs raw bytes without a domain-separation prefix.
+ * Do NOT use `Message` or `Message.sign` to sign arbitrary or third-party-controlled
+ * content, as a raw signature can be replayed as a valid transaction signature.
+ * Use `PersonalMessage` or `account.signMessage()` for signing messages instead.
+ */
 class Message {
   /**
-   * Signs the hash with the privateKey.
+   * Signs a raw 32-byte hash with the privateKey.
+   *
+   * WARNING: Low-level utility. Do NOT sign hashes of untrusted or third-party-provided
+   * payloads directly; use `PersonalMessage.sign()` or `account.signMessage()` instead.
    *
    * @param {string|Buffer} privateKey - Private key used to sign message
-   * @param {string|Buffer} messageHash - The message hash need to be signed
+   * @param {string|Buffer} messageHash - The 32-byte message hash to sign
    * @return {string} The signature as hex string.
    *
    * @example
@@ -39,6 +49,9 @@ class Message {
    */
   static recover(signature, messageHash) {
     const signatureBuffer = format.hexBuffer(signature);
+    if (signatureBuffer.length !== 65) {
+      throw new Error(`Invalid signature length ${signatureBuffer.length}: expected 65 bytes`);
+    }
     const r = signatureBuffer.slice(0, 32);
     const s = signatureBuffer.slice(32, 64);
     const v = signatureBuffer[64];

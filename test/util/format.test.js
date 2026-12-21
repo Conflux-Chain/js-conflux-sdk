@@ -33,6 +33,7 @@ test('hex(Buffer)', () => {
   expect(format.hex(Buffer.from([]))).toEqual('0x');
   expect(format.hex(Buffer.from([1, 10, 255]))).toEqual('0x010aff');
   expect(format.hex(new Uint8Array([1, 10, 255]))).toEqual('0x010aff');
+  expect(() => format.hex([1, 10, 255])).toThrow('not match "hex"');
 });
 
 test('hex(bool)', () => {
@@ -88,6 +89,12 @@ test('bigInt', () => {
   expect(format.bigInt(1)).toEqual(JSBI.BigInt(1));
   expect(format.bigInt(3.00)).toEqual(JSBI.BigInt(3));
   expect(format.bigInt('3.00')).toEqual(JSBI.BigInt(3));
+  expect(format.bigInt('1.000')).toEqual(JSBI.BigInt(1));
+  expect(format.bigInt('100')).toEqual(JSBI.BigInt(100));
+  expect(format.bigInt('1000')).toEqual(JSBI.BigInt(1000));
+  expect(() => format.bigInt('1,000')).toThrow('Cannot convert 1,000 to a BigInt');
+  expect(() => format.bigInt('5a000')).toThrow('Cannot convert 5a000 to a BigInt');
+  expect(() => format.bigInt('10x0')).toThrow('Cannot convert 10x0 to a BigInt');
   expect(format.bigInt('0x10')).toEqual(JSBI.BigInt(16));
   expect(format.bigInt(BigInt(20))).toEqual(JSBI.BigInt(20));
   expect(format.bigInt(Number.MAX_SAFE_INTEGER + 1)).toEqual(JSBI.BigInt(2 ** 53));
@@ -172,7 +179,15 @@ test('hex64', () => {
   expect(() => format.hex64(HEX_40)).toThrow('not match "hex64"');
 
   expect(format.privateKey(HEX_64)).toEqual(HEX_64);
-  expect(() => format.privateKey(HEX_40)).toThrow('not match "hex64"');
+  expect(() => format.privateKey(HEX_40)).toThrow('invalid private key format');
+  let errMsg = '';
+  try {
+    format.privateKey(`${HEX_64}\n`);
+  } catch (e) {
+    errMsg = e.message;
+  }
+  expect(errMsg).toEqual('invalid private key format');
+  expect(errMsg).not.toContain(HEX_64.slice(2, 18));
 
   expect(format.blockHash(HEX_64)).toEqual(HEX_64);
   expect(() => format.blockHash(HEX_40)).toThrow('not match "hex64"');
@@ -241,4 +256,27 @@ test('address', () => {
 
   expect(() => format.address('0x0123456789012345678')).toThrow('not match "hex40"');
   expect(() => format.address('cfx123')).toThrow('not match "hex"');
+
+  // an explicit networkId takes precedence over the prefix, including networkId 0
+  expect(format.address('cfxtest:aaawgvnhveawgvnhveawgvnhveawgvnhvey1umfzwp', 1029)).toEqual('cfx:aaawgvnhveawgvnhveawgvnhveawgvnhve86d4d90g');
+  expect(format.address('cfxtest:aaawgvnhveawgvnhveawgvnhveawgvnhvey1umfzwp', 0)).toEqual(format.address('0x0123456789012345678901234567890123456789', 0));
+  expect(format.address('cfxtest:aaawgvnhveawgvnhveawgvnhveawgvnhvey1umfzwp', 0).startsWith('net0:')).toEqual(true);
+  expect(format.address('cfxtest:aaawgvnhveawgvnhveawgvnhveawgvnhvey1umfzwp', null)).toEqual('cfxtest:aaawgvnhveawgvnhveawgvnhveawgvnhvey1umfzwp');
+});
+
+test('hexAddress checksum validation', () => {
+  const lower = '0x1b716c51381e76900ebaa7999a488511a4e1fd0a';
+  const upperBody = '1B716C51381E76900EBAA7999A488511A4E1FD0A';
+  const validChecksumBody = '1B716c51381e76900EBAA7999A488511A4E1fD0a';
+  const badChecksumBody = '1B716c51381e76900EBAA7999A488511A4E1fD0A';
+
+  expect(format.hexAddress(lower)).toEqual(lower);
+  expect(format.hexAddress(`0X${lower.slice(2)}`)).toEqual(lower);
+  expect(format.hexAddress(`0x${upperBody}`)).toEqual(lower);
+  expect(format.hexAddress(`0X${upperBody}`)).toEqual(lower);
+  expect(format.hexAddress(`0x${validChecksumBody}`)).toEqual(lower);
+  expect(format.hexAddress(`0X${validChecksumBody}`)).toEqual(lower);
+
+  expect(() => format.hexAddress(`0x${badChecksumBody}`)).toThrow('checksum error');
+  expect(() => format.hexAddress(`0X${badChecksumBody}`)).toThrow('checksum error');
 });

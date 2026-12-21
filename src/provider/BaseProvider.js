@@ -1,6 +1,7 @@
 /* eslint-disable no-unused-vars */
 const EventEmitter = require('events');
 const RPCError = require('./RPCError');
+const { sanitizeRpcPayload } = require('./sanitize');
 
 class BaseProvider extends EventEmitter {
   /**
@@ -76,14 +77,15 @@ class BaseProvider extends EventEmitter {
   async request({ method, params = [] }) {
     const startTime = Date.now();
     const data = { jsonrpc: '2.0', id: this.requestId(), method, params };
+    const safeData = sanitizeRpcPayload(data);
 
     const { result, error } = await this._request(data);
 
     if (error) {
-      this.logger.error({ data, error, duration: Date.now() - startTime });
-      throw new RPCError(error, { method, params });
+      this.logger.error({ data: safeData, error, duration: Date.now() - startTime });
+      throw new RPCError(error, { method, params: safeData.params });
     } else {
-      this.logger.info({ data, result, duration: Date.now() - startTime });
+      this.logger.info({ data: safeData, result, duration: Date.now() - startTime });
     }
 
     return result;
@@ -139,12 +141,85 @@ class BaseProvider extends EventEmitter {
     }
 
     const startTime = Date.now();
-    const dataArray = array.map(data => ({ jsonrpc: '2.0', id: this.requestId(), ...data }));
+    const dataArray = this._buildBatch(array);
+    const safeDataArray = dataArray.map(sanitizeRpcPayload);
 
     const returnArray = await this._requestBatch(dataArray);
 
-    this.logger.info({ dataArray, returnArray, duration: Date.now() - startTime });
-    return returnArray.map(({ result, error }, i) => (error ? new RPCError(error, array[i]) : result));
+    this.logger.info({ dataArray: safeDataArray, returnArray, duration: Date.now() - startTime });
+
+    if (!Array.isArray(returnArray)) {
+      if (returnArray && returnArray.error) { // the node rejected the whole batch
+        throw new RPCError(returnArray.error);
+      }
+      throw new Error('Invalid batch response: expected an array');
+    }
+
+    return this._matchBatchResponses(dataArray, returnArray)
+      .map(({ result, error }, i) => (error ? new RPCError(error, sanitizeRpcPayload(array[i])) : result));
+  }
+
+  // Responses are matched by id, so replace the caller's id if it is absent or repeated in the batch
+  _buildBatch(array) {
+    const usedIds = new Set();
+    return array.map(data => {
+      const item = { jsonrpc: '2.0', id: this.requestId(), ...data };
+      if (item.id === undefined || item.id === null || usedIds.has(item.id)) {
+        item.id = this.requestId();
+      }
+      usedIds.add(item.id);
+      return item;
+    });
+  }
+
+  /**
+   * Match batch responses to requests by id.
+   *
+   * A request without a usable response gets its own error instead of failing the whole batch,
+   * because other requests of the batch (e.g. sent transactions) may have been executed.
+   *
+   * @private
+   * @param {object[]} dataArray - Requests
+   * @param {object[]} returnArray - Responses in any order
+   * @return {object[]} Responses in the order of requests
+   */
+  _matchBatchResponses(dataArray, returnArray) {
+    const responseById = new Map();
+    const duplicateIds = new Set();
+    const unmatchedErrors = []; // JSON-RPC 2.0 uses `id: null` if the request's id can not be detected
+    returnArray.forEach(item => {
+      if (!item || typeof item !== 'object') {
+        return;
+      }
+      if (item.id === undefined || item.id === null) {
+        if (item.error) {
+          unmatchedErrors.push(item.error);
+        }
+      } else if (responseById.has(item.id)) {
+        duplicateIds.add(item.id);
+      } else {
+        responseById.set(item.id, item);
+      }
+    });
+
+    const missingCount = dataArray.filter(({ id }) => !responseById.has(id)).length;
+
+    return dataArray.map(({ id }) => {
+      if (duplicateIds.has(id)) {
+        return { error: { message: `Duplicate batch response id "${id}"` } };
+      }
+      if (responseById.has(id)) {
+        return responseById.get(id);
+      }
+      if (missingCount === 1 && unmatchedErrors.length === 1) {
+        return { error: unmatchedErrors[0] };
+      }
+      const error = { message: `Missing batch response for id "${id}", the request may have been executed` };
+      if (unmatchedErrors.length) {
+        error.data = unmatchedErrors.map(({ message }) => message).join('; ');
+      }
+      return { error };
+    });
   }
 
   close() {}

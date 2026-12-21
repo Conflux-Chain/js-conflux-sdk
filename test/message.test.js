@@ -33,3 +33,25 @@ test('Message.sign/recover', () => {
   const publicKey = Message.recover(signature, sign.keccak256('Hello World'));
   expect(publicKey).toEqual(PUBLIC);
 });
+
+test('Message.recover rejects invalid length, high-s, and invalid v', () => {
+  const SECP256K1_N = BigInt('0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141');
+  const msgHash = sign.keccak256('Hello World');
+  const signature = Message.sign(KEY, msgHash);
+
+  // Reject trailing bytes (66 bytes) and truncated signatures (64 bytes)
+  expect(() => Message.recover(`${signature}00`, msgHash)).toThrow();
+  expect(() => Message.recover(`${signature}deadbeef`, msgHash)).toThrow();
+  expect(() => Message.recover(signature.slice(0, -2), msgHash)).toThrow();
+
+  // Reject invalid v byte
+  expect(() => Message.recover(`${signature.slice(0, -2)}02`, msgHash)).toThrow();
+
+  // Reject high-s signature (n - s, flipped v)
+  const rHex = signature.slice(2, 66);
+  const sHex = signature.slice(66, 130);
+  const v = parseInt(signature.slice(130, 132), 16);
+  const highSHex = (SECP256K1_N - BigInt(`0x${sHex}`)).toString(16).padStart(64, '0');
+  const flippedVHex = v === 0 ? '01' : '00';
+  expect(() => Message.recover(`0x${rHex}${highSHex}${flippedVHex}`, msgHash)).toThrow();
+});
