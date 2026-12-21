@@ -116,22 +116,50 @@ describe('CFX.populateTransaction EIP-1559 fee normalization', () => {
     }
   });
 
-  test('populates default maxFeePerGas when baseFeePerGas is 0n or null and only maxPriorityFeePerGas is set', async () => {
-    for (const baseFee of [BigInt(0), null]) {
-      const conflux = createMockConflux();
-      conflux.cfx.getBlockByEpochNumber.mockResolvedValue({ baseFeePerGas: baseFee });
+  test('populates default maxFeePerGas when baseFeePerGas is 0n and rejects null baseFeePerGas when estimating maxFeePerGas', async () => {
+    const confluxZero = createMockConflux();
+    confluxZero.cfx.getBlockByEpochNumber.mockResolvedValue({ baseFeePerGas: BigInt(0) });
 
-      const populated = await conflux.cfx.populateTransaction({
-        from: FROM,
-        to: TO,
-        value: 1,
-        maxPriorityFeePerGas: BigInt('2000000000'),
-      });
+    const populated = await confluxZero.cfx.populateTransaction({
+      from: FROM,
+      to: TO,
+      value: 1,
+      maxPriorityFeePerGas: BigInt('2000000000'),
+    });
 
-      expect(populated.type).toEqual(CONST.TRANSACTION_TYPE_EIP1559);
-      expect(populated.maxPriorityFeePerGas).toEqual(BigInt('2000000000'));
-      expect(populated.maxFeePerGas).toEqual(BigInt('2000000000'));
-    }
+    expect(populated.type).toEqual(CONST.TRANSACTION_TYPE_EIP1559);
+    expect(populated.maxPriorityFeePerGas).toEqual(BigInt('2000000000'));
+    expect(populated.maxFeePerGas).toEqual(BigInt('2000000000'));
+
+    const confluxNull = createMockConflux();
+    confluxNull.cfx.getBlockByEpochNumber.mockResolvedValue({ baseFeePerGas: null });
+    const tx = {
+      from: FROM,
+      to: TO,
+      value: 1,
+      type: 2,
+    };
+
+    await expect(confluxNull.cfx.populateTransaction(tx))
+      .rejects.toThrow('Block baseFeePerGas is not available for EIP-1559 fee estimation');
+    expect(tx.maxPriorityFeePerGas).toBeUndefined();
+    expect(tx.maxFeePerGas).toBeUndefined();
+  });
+
+  test('clamps auto-estimated maxPriorityFeePerGas to explicit maxFeePerGas', async () => {
+    const conflux = createMockConflux();
+    conflux.cfx.maxPriorityFeePerGas.mockResolvedValue(BigInt('4000000000'));
+
+    const populated = await conflux.cfx.populateTransaction({
+      from: FROM,
+      to: TO,
+      value: 1,
+      maxFeePerGas: BigInt('3000000000'),
+    });
+
+    expect(populated.type).toEqual(CONST.TRANSACTION_TYPE_EIP1559);
+    expect(populated.maxFeePerGas).toEqual(BigInt('3000000000'));
+    expect(populated.maxPriorityFeePerGas).toEqual(BigInt('3000000000'));
   });
 
   test('normalizes hex type "0x2" identically to numeric type 2', async () => {

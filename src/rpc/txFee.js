@@ -32,23 +32,36 @@ function validateFeeFields(tx) {
 }
 
 async function populateEip1559Fees(tx, { getMaxPriorityFeePerGas, getBaseFeePerGas }) {
-  if (!isDefined(tx.maxPriorityFeePerGas)) {
-    tx.maxPriorityFeePerGas = format.bigUInt(await getMaxPriorityFeePerGas());
+  const hasExplicitPriority = isDefined(tx.maxPriorityFeePerGas);
+  const hasExplicitMaxFee = isDefined(tx.maxFeePerGas);
+
+  const [rawPriorityFee, rawBaseFee] = await Promise.all([
+    hasExplicitPriority ? Promise.resolve(tx.maxPriorityFeePerGas) : getMaxPriorityFeePerGas(),
+    hasExplicitMaxFee ? Promise.resolve(undefined) : getBaseFeePerGas(),
+  ]);
+
+  let maxPriorityFeePerGas = format.bigUInt(rawPriorityFee);
+  let maxFeePerGas;
+
+  if (hasExplicitMaxFee) {
+    maxFeePerGas = format.bigUInt(tx.maxFeePerGas);
+    if (!hasExplicitPriority && maxPriorityFeePerGas > maxFeePerGas) {
+      maxPriorityFeePerGas = maxFeePerGas;
+    }
   } else {
-    tx.maxPriorityFeePerGas = format.bigUInt(tx.maxPriorityFeePerGas);
+    if (!isDefined(rawBaseFee)) {
+      throw new Error('Block baseFeePerGas is not available for EIP-1559 fee estimation');
+    }
+    const normalizedBaseFee = format.bigUInt(rawBaseFee);
+    maxFeePerGas = maxPriorityFeePerGas + normalizedBaseFee * BigInt(2);
   }
 
-  if (!isDefined(tx.maxFeePerGas)) {
-    const baseFeePerGas = await getBaseFeePerGas();
-    const normalizedBaseFee = isDefined(baseFeePerGas) ? format.bigUInt(baseFeePerGas) : BigInt(0);
-    tx.maxFeePerGas = tx.maxPriorityFeePerGas + normalizedBaseFee * BigInt(2);
-  } else {
-    tx.maxFeePerGas = format.bigUInt(tx.maxFeePerGas);
-  }
-
-  if (tx.maxFeePerGas < tx.maxPriorityFeePerGas) {
+  if (maxFeePerGas < maxPriorityFeePerGas) {
     throw new Error('`maxFeePerGas` should not be less than `maxPriorityFeePerGas`');
   }
+
+  tx.maxPriorityFeePerGas = maxPriorityFeePerGas;
+  tx.maxFeePerGas = maxFeePerGas;
 }
 
 module.exports = {

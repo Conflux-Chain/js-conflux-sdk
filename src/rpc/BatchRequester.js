@@ -167,7 +167,7 @@ class BatchRequester {
     };
 
     const getBaseFeePerGas = epochHeight => {
-      const key = String(epochHeight);
+      const key = format.epochNumber(epochHeight);
       if (!baseFeePromises.has(key)) {
         const promise = this.conflux.cfx.getBlockByEpochNumber(epochHeight, false).then(block => {
           if (!block) {
@@ -182,6 +182,8 @@ class BatchRequester {
 
     const txEntries = [];
     let needsEpochHeight = false;
+    let needsGasPrice = false;
+    let needsMaxPriorityFee = false;
 
     // eslint-disable-next-line no-plusplus
     for (let i = 0; i < this.requests.length; i++) {
@@ -189,86 +191,118 @@ class BatchRequester {
 
       if (req.method === SEND_TX_METHOD && req.params[0]) {
         const tx = req.params[0];
+        const draft = { ...tx };
 
-        if (!tx.chainId) {
-          tx.chainId = this.conflux.networkId;
+        if (!draft.chainId) {
+          draft.chainId = this.conflux.networkId;
         }
 
-        if (!isDefined(tx.epochHeight)) {
+        if (!isDefined(draft.epochHeight)) {
           needsEpochHeight = true;
         }
 
-        normalizeTxType(tx);
-        const { hasGasPrice, hasMaxFee, hasMaxPriority } = validateFeeFields(tx);
+        normalizeTxType(draft);
+        const { hasGasPrice, hasMaxFee, hasMaxPriority } = validateFeeFields(draft);
 
-        const isEip1559 = tx.type === CONST.TRANSACTION_TYPE_EIP1559
-          || (!isDefined(tx.type) && (hasMaxFee || hasMaxPriority));
+        const isEip1559 = draft.type === CONST.TRANSACTION_TYPE_EIP1559
+          || (!isDefined(draft.type) && (hasMaxFee || hasMaxPriority));
 
         if (isEip1559 && hasGasPrice) {
           throw new Error('`gasPrice` should not be set for EIP-1559 transaction');
         }
 
-        txEntries.push({ tx, isEip1559, hasMaxFee });
+        if (isEip1559) {
+          if (!hasMaxPriority) {
+            needsMaxPriorityFee = true;
+          }
+        } else if (!hasGasPrice) {
+          needsGasPrice = true;
+        }
+
+        txEntries.push({ tx, draft, isEip1559, hasMaxFee });
       }
     }
 
-    if (needsEpochHeight) {
-      const commonEpochHeight = await getEpochHeight();
-      for (const { tx } of txEntries) {
-        if (!isDefined(tx.epochHeight)) {
-          tx.epochHeight = commonEpochHeight;
+    const fetchEpochAndBlocks = async () => {
+      if (needsEpochHeight) {
+        const commonEpochHeight = await getEpochHeight();
+        for (const { draft } of txEntries) {
+          if (!isDefined(draft.epochHeight)) {
+            draft.epochHeight = commonEpochHeight;
+          }
         }
       }
-    }
 
-    const epochsToFetch = [];
-    const seenEpochs = new Set();
-    for (const { tx, isEip1559, hasMaxFee } of txEntries) {
-      if (isEip1559 && !hasMaxFee) {
-        const key = String(tx.epochHeight);
-        if (!seenEpochs.has(key)) {
-          seenEpochs.add(key);
-          epochsToFetch.push(tx.epochHeight);
+      const epochsToFetch = [];
+      const seenEpochs = new Set();
+      for (const { draft, isEip1559, hasMaxFee } of txEntries) {
+        if (isEip1559 && !hasMaxFee) {
+          const key = format.epochNumber(draft.epochHeight);
+          if (!seenEpochs.has(key)) {
+            seenEpochs.add(key);
+            epochsToFetch.push(draft.epochHeight);
+          }
         }
       }
-    }
 
-    if (epochsToFetch.length > 0) {
-      let nextIndex = 0;
-      const workerCount = Math.min(BASE_FEE_FETCH_CONCURRENCY, epochsToFetch.length);
-      await Promise.all(Array.from({ length: workerCount }, async () => {
-        while (nextIndex < epochsToFetch.length) {
-          const epoch = epochsToFetch[nextIndex];
-          nextIndex += 1;
-          // eslint-disable-next-line no-await-in-loop
-          await getBaseFeePerGas(epoch);
-        }
-      }));
-    }
+      if (epochsToFetch.length > 0) {
+        let nextIndex = 0;
+        let stopped = false;
+        const workerCount = Math.min(BASE_FEE_FETCH_CONCURRENCY, epochsToFetch.length);
+        await Promise.all(Array.from({ length: workerCount }, async () => {
+          while (!stopped && nextIndex < epochsToFetch.length) {
+            const epoch = epochsToFetch[nextIndex];
+            nextIndex += 1;
+            try {
+              // eslint-disable-next-line no-await-in-loop
+              await getBaseFeePerGas(epoch);
+            } catch (err) {
+              stopped = true;
+              throw err;
+            }
+          }
+        }));
+      }
+    };
 
-    for (const { tx, isEip1559 } of txEntries) {
+    await Promise.all([
+      fetchEpochAndBlocks(),
+      needsGasPrice ? getGasPrice() : Promise.resolve(),
+      needsMaxPriorityFee ? getMaxPriorityFeePerGas() : Promise.resolve(),
+    ]);
+
+    for (const { draft, isEip1559 } of txEntries) {
       if (isEip1559) {
-        if (tx.gasPrice === null) {
-          delete tx.gasPrice;
+        if (draft.gasPrice === null) {
+          delete draft.gasPrice;
         }
-        tx.type = CONST.TRANSACTION_TYPE_EIP1559;
+        draft.type = CONST.TRANSACTION_TYPE_EIP1559;
         // eslint-disable-next-line no-await-in-loop
-        await populateEip1559Fees(tx, {
+        await populateEip1559Fees(draft, {
           getMaxPriorityFeePerGas,
-          getBaseFeePerGas: () => getBaseFeePerGas(tx.epochHeight),
+          getBaseFeePerGas: () => getBaseFeePerGas(draft.epochHeight),
         });
       } else {
-        if (tx.maxFeePerGas === null) {
-          delete tx.maxFeePerGas;
+        if (draft.maxFeePerGas === null) {
+          delete draft.maxFeePerGas;
         }
-        if (tx.maxPriorityFeePerGas === null) {
-          delete tx.maxPriorityFeePerGas;
+        if (draft.maxPriorityFeePerGas === null) {
+          delete draft.maxPriorityFeePerGas;
         }
-        if (!isDefined(tx.gasPrice)) {
+        if (!isDefined(draft.gasPrice)) {
           // eslint-disable-next-line no-await-in-loop
-          tx.gasPrice = await getGasPrice();
+          draft.gasPrice = await getGasPrice();
         }
       }
+    }
+
+    for (const { tx, draft } of txEntries) {
+      ['type', 'gasPrice', 'maxFeePerGas', 'maxPriorityFeePerGas'].forEach(field => {
+        if (!(field in draft)) {
+          delete tx[field];
+        }
+      });
+      Object.assign(tx, draft);
     }
   }
 

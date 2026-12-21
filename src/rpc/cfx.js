@@ -499,19 +499,25 @@ class CFX extends RPCMethodFactory {
     // auto detect transaction type
     let baseFeePerGas;
     let hasFetchedBaseFee = false;
-    if (!isDefined(options.type)) {
-      if (hasMaxFee || hasMaxPriority) {
-        options.type = CONST.TRANSACTION_TYPE_EIP1559;
-      } else {
+    const getBaseFeePerGas = async () => {
+      if (!hasFetchedBaseFee) {
         const block = await this.getBlockByEpochNumber(options.epochHeight, false);
         if (!block) {
           throw new Error(`Block not found for epoch ${options.epochHeight}`);
         }
         baseFeePerGas = block.baseFeePerGas;
         hasFetchedBaseFee = true;
+      }
+      return baseFeePerGas;
+    };
 
+    if (!isDefined(options.type)) {
+      if (hasMaxFee || hasMaxPriority) {
+        options.type = CONST.TRANSACTION_TYPE_EIP1559;
+      } else {
+        const detectedBaseFee = await getBaseFeePerGas();
         const pre1559Type = options.accessList ? CONST.TRANSACTION_TYPE_EIP2930 : CONST.TRANSACTION_TYPE_LEGACY;
-        options.type = baseFeePerGas ? CONST.TRANSACTION_TYPE_EIP1559 : pre1559Type;
+        options.type = detectedBaseFee ? CONST.TRANSACTION_TYPE_EIP1559 : pre1559Type;
       }
     }
 
@@ -564,17 +570,7 @@ class CFX extends RPCMethodFactory {
 
       await populateEip1559Fees(options, {
         getMaxPriorityFeePerGas: () => this.maxPriorityFeePerGas(),
-        getBaseFeePerGas: async () => {
-          if (!hasFetchedBaseFee) {
-            const block = await this.getBlockByEpochNumber(options.epochHeight, false);
-            if (!block) {
-              throw new Error(`Block not found for epoch ${options.epochHeight}`);
-            }
-            baseFeePerGas = block.baseFeePerGas;
-            hasFetchedBaseFee = true;
-          }
-          return baseFeePerGas;
-        },
+        getBaseFeePerGas,
       });
     }
 

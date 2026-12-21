@@ -594,7 +594,7 @@ describe('BatchRequester EIP-1559 fee handling', () => {
     });
 
     const batch = new BatchRequester(mockConflux);
-    for (const epochHeight of [101, 102, 101, 103, 104]) {
+    for (const epochHeight of [101, 102, '0x65', 103, 104]) {
       batch.addTransaction({
         from: mockAccount.address,
         to: targetAddress,
@@ -618,6 +618,74 @@ describe('BatchRequester EIP-1559 fee handling', () => {
     expect(Transaction.decodeRaw(sentReqs[1].params[0]).maxFeePerGas).toEqual(
       PRIORITY_FEE + BigInt(102) * BigInt('1000000000') * BigInt(2),
     );
+  });
+
+  test('clamps auto-estimated priority fee to explicit maxFeePerGas and leaves tx untouched on validation failure', async () => {
+    const { mockConflux, mockAccount } = createMockBatchConflux();
+    mockConflux.cfx.maxPriorityFeePerGas.mockResolvedValue(BigInt('4000000000'));
+
+    const batchOk = new BatchRequester(mockConflux);
+    batchOk.addTransaction({
+      from: mockAccount.address,
+      to: targetAddress,
+      value: 1,
+      maxFeePerGas: BigInt('3000000000'),
+    });
+    await batchOk._prepareTxCommonInfo();
+    expect(batchOk.requests[0].params[0].maxFeePerGas).toEqual(BigInt('3000000000'));
+    expect(batchOk.requests[0].params[0].maxPriorityFeePerGas).toEqual(BigInt('3000000000'));
+
+    const batchFail = new BatchRequester(mockConflux);
+    const firstTx = {
+      from: mockAccount.address,
+      to: targetAddress,
+      value: 1,
+      maxFeePerGas: BigInt('3000000000'),
+    };
+    const badTx = {
+      from: mockAccount.address,
+      to: targetAddress,
+      value: 2,
+      maxFeePerGas: BigInt('1000000000'),
+      maxPriorityFeePerGas: BigInt('2000000000'),
+    };
+    batchFail.addTransaction(firstTx);
+    batchFail.addTransaction(badTx);
+
+    await expect(batchFail._prepareTxCommonInfo())
+      .rejects.toThrow('`maxFeePerGas` should not be less than `maxPriorityFeePerGas`');
+    expect(firstTx.maxPriorityFeePerGas).toBeUndefined();
+    expect(firstTx.type).toBeUndefined();
+  });
+
+  test('stops starting new epoch lookups after a block lookup fails', async () => {
+    const { mockConflux, mockAccount } = createMockBatchConflux();
+    let callCount = 0;
+
+    mockConflux.cfx.getBlockByEpochNumber.mockImplementation(async epoch => {
+      callCount += 1;
+      if (epoch === 101) {
+        return null;
+      }
+      await new Promise(resolve => setTimeout(resolve, 20));
+      return { baseFeePerGas: BigInt('1000000000') };
+    });
+
+    const batch = new BatchRequester(mockConflux);
+    // 20 distinct epochs > BASE_FEE_FETCH_CONCURRENCY (8)
+    for (let epochHeight = 101; epochHeight <= 120; epochHeight += 1) {
+      batch.addTransaction({
+        from: mockAccount.address,
+        to: targetAddress,
+        value: 1,
+        epochHeight,
+        maxPriorityFeePerGas: PRIORITY_FEE,
+      });
+    }
+
+    await expect(batch._prepareTxCommonInfo()).rejects.toThrow('Block not found for epoch 101');
+    await new Promise(resolve => setTimeout(resolve, 40));
+    expect(callCount).toBeLessThanOrEqual(8);
   });
 });
 
