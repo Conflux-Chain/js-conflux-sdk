@@ -168,10 +168,11 @@ function assertTxAddressNetwork(tx, networkId) {
 
   const entries = Array.isArray(tx.accessList) ? tx.accessList : (tx.accessList && tx.accessList.entries) || [];
   entries.forEach(entry => {
-    if (entry && entry.networkId !== undefined) { // AccessListEntry, its address is already hex
-      assertNetId(entry.networkId, entry.address, 'accessList');
-    } else {
-      check(Array.isArray(entry) ? entry[0] : entry && entry.address, 'accessList');
+    const address = Array.isArray(entry) ? entry[0] : entry && entry.address;
+    if (hasNetworkPrefix(address ? address.toString() : '')) {
+      check(address, 'accessList');
+    } else if (entry && entry.networkId !== undefined) { // AccessListEntry, its base32 address was converted to hex
+      assertNetId(entry.networkId, address, 'accessList');
     }
   });
 }

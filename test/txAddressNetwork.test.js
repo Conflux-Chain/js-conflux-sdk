@@ -40,6 +40,18 @@ describe('Transaction.sign', () => {
     }
   });
 
+  test('from', () => {
+    expect(() => sign({ from: TESTNET_ADDRESS, to: HEX_ADDRESS })).toThrow(`\`from\` address ${TESTNET_ADDRESS} belongs to network 1, ${ERROR}`);
+    expect(sign({ from: MAINNET_ADDRESS, to: HEX_ADDRESS })).toEqual(sign({ to: HEX_ADDRESS }));
+  });
+
+  test('PrivateKeyAccount.signTransaction checks from', async () => {
+    const { account } = createConflux();
+    const options = { ...common, chainId: 1029, to: HEX_ADDRESS };
+    await expect(account.signTransaction({ ...options, from: TESTNET_ADDRESS })).rejects.toThrow('`from` address');
+    expect((await account.signTransaction({ ...options, from: account.address })).serialize()).toEqual(sign({ to: HEX_ADDRESS }));
+  });
+
   test('uses networkId if it is different from chainId', () => {
     const options = { to: format.address(HEX_ADDRESS, 8888), chainId: 9999 };
     expect(() => sign(options)).toThrow('belongs to network 8888');
@@ -95,6 +107,14 @@ describe.each([
     expect(method).toEqual('cfx_sendRawTransaction');
     expect(Transaction.decodeRaw(params[0]).to).toEqual(MAINNET_ADDRESS);
   });
+});
+
+test('the prefix of an accessList address is checked even if the entry has a networkId field', async () => {
+  const { conflux, account, request } = createConflux();
+  conflux.wallet.delete(account.address);
+  const accessList = [{ address: TESTNET_ADDRESS, storageKeys: STORAGE_KEYS, networkId: 1029 }];
+  await expect(conflux.sendTransaction({ ...common, from: MAINNET_ADDRESS, to: HEX_ADDRESS, type: 1, accessList })).rejects.toThrow(ERROR);
+  expect(request).not.toHaveBeenCalled();
 });
 
 test('populateAndSignTransaction checks before any RPC request', async () => {
