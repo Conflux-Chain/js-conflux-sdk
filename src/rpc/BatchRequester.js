@@ -2,6 +2,7 @@ const RPCError = require('../provider/RPCError');
 const Transaction = require('../Transaction');
 const CONST = require('../CONST');
 const format = require('../util/format');
+const { assertTxAddressNetwork } = require('../util/address');
 const {
   isDefined,
   normalizeTxType,
@@ -191,6 +192,7 @@ class BatchRequester {
 
       if (req.method === SEND_TX_METHOD && req.params[0]) {
         const tx = req.params[0];
+        assertTxAddressNetwork(tx, this.conflux.networkId);
         const draft = { ...tx };
 
         if (!draft.chainId) {

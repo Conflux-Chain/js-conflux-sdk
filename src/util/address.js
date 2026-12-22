@@ -138,7 +138,47 @@ function cfxMappedEVMSpaceAddress(address) {
   return checksumAddress(`0x${mappedBuf.toString('hex')}`);
 }
 
+/**
+ * Assert that the base32 addresses of a transaction (`from`, `to` and `accessList`) belong to the expected network.
+ * When a transaction is signed, its addresses are converted to hex and the network prefix is lost,
+ * so a wrong network must be caught before that. Hex addresses have no network prefix and are not checked.
+ *
+ * @param {object} tx - Transaction options
+ * @param {number|string|bigint} [networkId] - The check is skipped if it is `undefined` or `null`
+ */
+function assertTxAddressNetwork(tx, networkId) {
+  if (!tx || networkId === undefined || networkId === null) {
+    return;
+  }
+
+  const assertNetId = (netId, address, name) => {
+    if (Number(netId) !== Number(networkId)) {
+      throw new Error(`\`${name}\` address ${address} belongs to network ${netId}, but the transaction is for network ${networkId}`);
+    }
+  };
+  const check = (address, name) => {
+    const string = address ? address.toString() : ''; // an Account object is converted to its address
+    if (hasNetworkPrefix(string)) {
+      assertNetId(decode(string).netId, string, name);
+    }
+  };
+
+  check(tx.from, 'from');
+  check(tx.to, 'to');
+
+  const entries = Array.isArray(tx.accessList) ? tx.accessList : (tx.accessList && tx.accessList.entries) || [];
+  entries.forEach(entry => {
+    const address = Array.isArray(entry) ? entry[0] : entry && entry.address;
+    if (hasNetworkPrefix(address ? address.toString() : '')) {
+      check(address, 'accessList');
+    } else if (entry && entry.networkId !== undefined) { // AccessListEntry, its base32 address was converted to hex
+      assertNetId(entry.networkId, address, 'accessList');
+    }
+  });
+}
+
 module.exports = {
+  assertTxAddressNetwork,
   encodeCfxAddress: encode,
   decodeCfxAddress: decode,
   ethChecksumAddress,

@@ -1,6 +1,7 @@
 const CONST = require('./CONST');
 const { assert } = require('./util');
 const format = require('./util/format');
+const { assertTxAddressNetwork } = require('./util/address');
 const cfxFormat = require('./rpc/types/formatter');
 const providerFactory = require('./provider');
 const Wallet = require('./wallet');
@@ -893,6 +894,8 @@ class Conflux {
    }
    */
   async sendTransaction(options, password) {
+    assertTxAddressNetwork(options, this.networkId);
+
     if (this.wallet.has(`${options.from}`)) {
       const rawTx = await this.cfx.populateAndSignTransaction(options);
       return this.sendRawTransaction(rawTx);
