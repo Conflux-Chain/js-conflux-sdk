@@ -474,6 +474,9 @@ class CFX extends RPCMethodFactory {
       defaultGasPrice,
     } = this.conflux;
 
+    // before the addresses are formatted, which removes or replaces their network prefix
+    addressUtil.assertTxAddressNetwork(options, this.conflux.networkId);
+
     options.from = this._formatAddress(options.from);
 
     if (options.nonce === undefined) {
@@ -600,6 +603,8 @@ class CFX extends RPCMethodFactory {
    * @return {Promise<string>} Transaction hash
    */
   async sendTransaction(options, ...extra) {
+    addressUtil.assertTxAddressNetwork(options, this.conflux.networkId);
+
     if (this.conflux.wallet.has(`${options.from}`)) {
       const rawTx = await this.populateAndSignTransaction(options);
       return this.sendRawTransaction(rawTx);

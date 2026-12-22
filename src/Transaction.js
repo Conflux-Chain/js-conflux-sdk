@@ -3,6 +3,7 @@ const rlp = require('./util/rlp');
 const format = require('./util/format');
 const cfxFormat = require('./rpc/types/formatter');
 const { AccessList } = require('./primitives/AccessList');
+const { assertTxAddressNetwork } = require('./util/address');
 const {
   TXRLP_TYPE_PREFIX_2930,
   TXRLP_TYPE_PREFIX_1559,
@@ -205,6 +206,8 @@ class Transaction {
     if (this.chainId === undefined || this.chainId === null) {
       throw new Error('`chainId` is required to sign a transaction');
     }
+    // the same network as the `from` address below
+    assertTxAddressNetwork({ to: this.to, accessList: this.accessList }, networkId || this.chainId);
     const privateKeyBuffer = format.hexBuffer(privateKey);
     const { r, s, v } = ecdsaSign(keccak256(this.encode(false)), privateKeyBuffer);
     this.r = format.hex(r);
