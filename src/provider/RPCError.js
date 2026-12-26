@@ -11,8 +11,8 @@ class RPCError extends Error {
     const normalized = normalizeErrorObject(object);
     supplementErrorInfo(normalized, payload);
     super(normalized.message);
-    Object.assign(this, normalized);
-    Object.assign(this, payload);
+    assignSafe(this, normalized);
+    assignSafe(this, payload);
   }
 
   // return the parameter error detail, return null if it is not an Invalid params error
@@ -33,6 +33,20 @@ class RPCError extends Error {
 
 module.exports = RPCError;
 
+const DANGEROUS_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+function assignSafe(target, source) {
+  if (!source || typeof source !== 'object') {
+    return target;
+  }
+  for (const key of Object.keys(source)) {
+    if (!DANGEROUS_KEYS.has(key)) {
+      target[key] = source[key];
+    }
+  }
+  return target;
+}
+
 function normalizeErrorObject(object) {
   if (typeof object === 'string') {
     return { message: object || DEFAULT_ERROR_MESSAGE };
@@ -40,7 +54,7 @@ function normalizeErrorObject(object) {
   if (!object || typeof object !== 'object' || Array.isArray(object)) {
     return { message: DEFAULT_ERROR_MESSAGE };
   }
-  const normalized = { ...object };
+  const normalized = assignSafe({}, object);
   normalized.message = typeof object.message === 'string' ? object.message : DEFAULT_ERROR_MESSAGE;
   return normalized;
 }
