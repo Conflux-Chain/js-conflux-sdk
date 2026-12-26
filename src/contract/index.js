@@ -1,5 +1,7 @@
 const lodash = require('lodash');
 const { parseABIFromString } = require('abi-util-lite');
+const { assert } = require('../util');
+const { hasNetworkPrefix, decodeCfxAddress } = require('../util/address');
 const ContractABI = require('./ContractABI');
 const ContractConstructor = require('./method/ContractConstructor');
 const ContractMethod = require('./method/ContractMethod');
@@ -139,7 +141,10 @@ class Contract {
   constructor({ abi, address, bytecode, decodeByteToHex, skipAddressPrefixCheck = false }, conflux) {
     if (abi.length > 0 && typeof abi[0] === 'string') {
       abi = parseABIFromString(abi);
+    } else {
+      abi = lodash.cloneDeep(abi);
     }
+    this._conflux = conflux;
     _feedAddressNetId(abi, conflux);
     _feedAddressPrefixCheck(abi, Boolean(conflux && conflux.networkId) && !skipAddressPrefixCheck);
     _feedByteOption(abi, decodeByteToHex);
@@ -147,7 +152,7 @@ class Contract {
     this.abi = new ContractABI(this); // XXX: Create a method named `abi` in solidity is a `Warning`.
 
     if (address) {
-      this.address = (conflux && conflux.networkId) ? conflux._formatAddress(address) : address; // XXX: Create a method named `address` in solidity is a `ParserError`
+      this.address = _validateAndFormatContractAddress(address, conflux); // XXX: Create a method named `address` in solidity is a `ParserError`
     }
 
     // constructor
@@ -181,8 +186,22 @@ class Contract {
   }
 
   attach(address) {
-    this.address = address;
+    this.address = address ? _validateAndFormatContractAddress(address, this._conflux) : address;
   }
+}
+
+function _validateAndFormatContractAddress(address, conflux) {
+  if (conflux && conflux.networkId) {
+    if (typeof address === 'string' && hasNetworkPrefix(address)) {
+      const { netId } = decodeCfxAddress(address);
+      assert(
+        netId === Number(conflux.networkId),
+        `contract address networkId (${netId}) does not match current RPC networkId (${conflux.networkId})`,
+      );
+    }
+    return conflux._formatAddress(address);
+  }
+  return address;
 }
 
 function _feedAddressNetId(abi, conflux) {
@@ -197,10 +216,14 @@ function _feedAddressNetId(abi, conflux) {
 
   function _feedInfo(items = []) {
     for (const meta of items) {
+      const baseType = meta.type.split('[')[0];
       if (meta.type === 'address') {
         meta.networkId = conflux.networkId;
       }
-      if (meta.type === 'tuple') {
+      if (baseType === 'address') {
+        meta._encodeNetworkId = conflux.networkId;
+      }
+      if (baseType === 'tuple') {
         _feedInfo(meta.components);
       }
     }
@@ -243,10 +266,11 @@ function _feedByteOption(abi, decodeByteToHex = false) {
 
   function _feedOption(items = []) {
     for (const meta of items) {
+      const baseType = meta.type.split('[')[0];
       if (meta.type.startsWith('bytes')) {
         meta._decodeToHex = true;
       }
-      if (meta.type === 'tuple') {
+      if (baseType === 'tuple') {
         _feedOption(meta.components);
       }
     }

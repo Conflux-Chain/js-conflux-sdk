@@ -64,9 +64,24 @@ class IntegerCoder extends BaseCoder {
    * @return {BigInt}
    */
   decode(stream) {
-    let value = JSBI.BigInt(`0x${stream.read(this.size * 2)}`); // 16: read out naked hex string
+    const word = stream.read(64);
+    const padLength = 64 - this.size * 2;
+    const hexValue = word.slice(padLength);
+    let value = JSBI.BigInt(`0x${hexValue}`); // 16: read out naked hex string
 
-    if (this.signed && JSBI.GE(value, this.bound)) {
+    const isNegative = this.signed && JSBI.GE(value, this.bound);
+    if (padLength > 0) {
+      const padding = word.slice(0, padLength);
+      const expectedPad = (isNegative ? 'f' : '0').repeat(padLength);
+      assert(padding.toLowerCase() === expectedPad, {
+        message: 'non-canonical integer encoding: invalid padding bytes',
+        expect: expectedPad,
+        got: padding,
+        coder: this,
+      });
+    }
+
+    if (isNegative) {
       const mask = JSBI.leftShift(JSBI.BigInt(1), JSBI.BigInt(this.size * 8));
       value = JSBI.subtract(value, mask);
     }

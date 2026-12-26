@@ -60,6 +60,7 @@ test('bool', () => {
   expect(() => coder.encode('false')).toThrow('unexpected type');
   testEncodeAndDecode(coder, true, '0x0000000000000000000000000000000000000000000000000000000000000001');
   testEncodeAndDecode(coder, false, '0x0000000000000000000000000000000000000000000000000000000000000000');
+  expect(() => coder.decode(new HexStream('0x0000000000000000000000000000000000000000000000000000000000000002'))).toThrow('non-canonical bool encoding');
 });
 
 test('address', () => {
@@ -71,9 +72,7 @@ test('address', () => {
     '0x0000000000000000000000000123456789012345678901234567890123456789',
   );
 
-  testDecode(coder, 'cfxtest:aaawgvnhveawgvnhveawgvnhveawgvnhvey1umfzwp',
-    '0xffffffffffffffffffffffff0123456789012345678901234567890123456789',
-  );
+  expect(() => coder.decode(new HexStream('0xffffffffffffffffffffffff0123456789012345678901234567890123456789'))).toThrow('non-canonical address encoding');
 
   // Coders of Core Space contracts reject hex addresses with invalid type nibble
   const checkedCoder = valueCoder({ type: 'address', networkId: 1, _checkAddressPrefix: true });
@@ -117,7 +116,7 @@ describe('number', () => {
     testEncodeAndDecode(coder, JSBI.BigInt(0), '0x0000000000000000000000000000000000000000000000000000000000000000');
     testEncodeAndDecode(coder, JSBI.BigInt(-1), '0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff');
     testEncodeAndDecode(coder, JSBI.BigInt(-128), '0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff80');
-    testDecode(coder, JSBI.BigInt(-128), '0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcd80');
+    expect(() => coder.decode(new HexStream('0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcd80'))).toThrow('non-canonical integer encoding');
     expect(() => coder.encode(-129)).toThrow('bound error');
   });
 
@@ -132,8 +131,8 @@ describe('number', () => {
     testEncodeAndDecode(coder, JSBI.BigInt(255), '0x00000000000000000000000000000000000000000000000000000000000000ff');
     testEncodeAndDecode(coder, JSBI.BigInt(1), '0x0000000000000000000000000000000000000000000000000000000000000001');
     testEncodeAndDecode(coder, JSBI.BigInt(0), '0x0000000000000000000000000000000000000000000000000000000000000000');
-    testDecode(coder, JSBI.BigInt(128), '0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff80');
-    testDecode(coder, JSBI.BigInt(128), '0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcd80');
+    expect(() => coder.decode(new HexStream('0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff80'))).toThrow('non-canonical integer encoding');
+    expect(() => coder.decode(new HexStream('0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcd80'))).toThrow('non-canonical integer encoding');
     expect(() => coder.encode(-1)).toThrow('bound error');
   });
 
