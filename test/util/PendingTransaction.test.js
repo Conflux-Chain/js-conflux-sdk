@@ -13,7 +13,7 @@ test('PendingTransaction', async () => {
   const getTransactionByHash = jest.spyOn(conflux, 'getTransactionByHash');
   getTransactionByHash
     .mockResolvedValueOnce(null)
-    .mockResolvedValue({ blockHash: 'blockHash' });
+    .mockResolvedValue({ hash: txHash, blockHash: 'blockHash' });
 
   const getTransactionReceipt = jest.spyOn(conflux, 'getTransactionReceipt');
   getTransactionReceipt
@@ -26,7 +26,7 @@ test('PendingTransaction', async () => {
     .mockResolvedValue(0);
 
   expect(txHash.startsWith('0x')).toEqual(true);
-  expect(await pending.mined({ delta: 0 })).toEqual({ blockHash: 'blockHash' });
+  expect(await pending.mined({ delta: 0 })).toEqual({ hash: txHash, blockHash: 'blockHash' });
   expect(await pending.executed({ delta: 0 })).toEqual({ transactionHash: txHash, outcomeStatus: 0, contractCreated: 'address' });
   expect(await pending.confirmed({ delta: 0 })).toEqual({ transactionHash: txHash, outcomeStatus: 0, contractCreated: 'address' });
 

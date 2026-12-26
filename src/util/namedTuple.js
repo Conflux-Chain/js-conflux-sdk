@@ -21,10 +21,14 @@
  * > student.age = 19
  Error: can not change element to a NamedTuple
  */
+const RESERVED_TUPLE_KEYS = new Set(['length', 'toObject', 'toString', 'valueOf', '__proto__', 'constructor', 'prototype']);
+
 function namedTuple(...names) {
-  const _nameToIndex = {};
+  const _nameToIndex = Object.create(null);
   names.forEach((name, index) => {
-    _nameToIndex[name] = index;
+    if (typeof name === 'string' && !RESERVED_TUPLE_KEYS.has(name)) {
+      _nameToIndex[name] = index;
+    }
   });
 
   class NamedTuple extends Array {
@@ -33,13 +37,17 @@ function namedTuple(...names) {
       args.forEach((v, i) => Reflect.set(this, i, v)); // XXX: new Array(0) === []
 
       return new Proxy(this, {
-        has: (_, key) => {
-          const index = _nameToIndex[key];
-          return index !== undefined ? true : (key in this);
+        has: (target, key) => {
+          if (typeof key === 'string' && _nameToIndex[key] !== undefined) {
+            return true;
+          }
+          return key in target;
         },
-        get: (_, key) => {
-          const index = _nameToIndex[key];
-          return index === undefined ? this[key] : this[index];
+        get: (target, key) => {
+          if (typeof key === 'string' && _nameToIndex[key] !== undefined) {
+            return target[_nameToIndex[key]];
+          }
+          return target[key];
         },
         set: () => {
           throw new Error('can not change element to a NamedTuple');
@@ -60,8 +68,10 @@ function namedTuple(...names) {
 
     toObject() {
       const obj = {};
-      names.forEach(name => {
-        obj[name] = this[name];
+      names.forEach((name, index) => {
+        if (name !== '__proto__' && name !== 'constructor' && name !== 'prototype') {
+          obj[name] = this[index];
+        }
       });
       return obj;
     }

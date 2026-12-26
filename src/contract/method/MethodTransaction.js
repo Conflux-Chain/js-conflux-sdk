@@ -10,6 +10,24 @@ class MethodTransaction extends Transaction {
     Reflect.defineProperty(this, 'method', { value: method }); // XXX: use defineProperty to avoid from JSON.stringify
   }
 
+  _mergeOptions(options) {
+    const merged = { ...this };
+    if (options && typeof options === 'object') {
+      for (const [key, value] of Object.entries(options)) {
+        if (value !== undefined) {
+          merged[key] = value;
+        }
+      }
+    }
+    if (merged.to === undefined) {
+      throw new Error('Contract address is not set');
+    }
+    if (this.to !== null && merged.to === null) {
+      throw new Error('Cannot set `to` to null for a contract method call');
+    }
+    return merged;
+  }
+
   /**
    * Will send a transaction to the smart contract and execute its method.
    * set contract.address as `to`,
@@ -22,11 +40,11 @@ class MethodTransaction extends Transaction {
    * @return {import('../../subscribe/PendingTransaction')} The PendingTransaction object.
    */
   sendTransaction(options, ...extra) {
-    return this.method.conflux.cfx.sendTransaction({ ...this, ...options }, ...extra);
+    return this.method.conflux.cfx.sendTransaction(this._mergeOptions(options), ...extra);
   }
 
   populateTransaction(options) {
-    return this.method.conflux.cfx.populateTransaction({ ...this, ...options });
+    return this.method.conflux.cfx.populateTransaction(this._mergeOptions(options));
   }
 
   /**
@@ -39,7 +57,7 @@ class MethodTransaction extends Transaction {
    * @return {Promise<import('../../rpc/types/formatter').EstimateResult>} The gas used and storage occupied for the simulated call/transaction.
    */
   async estimateGasAndCollateral(options, epochNumber) {
-    return this.method.conflux.cfx.estimateGasAndCollateral({ ...this, ...options }, epochNumber);
+    return this.method.conflux.cfx.estimateGasAndCollateral(this._mergeOptions(options), epochNumber);
   }
 
   /**
@@ -54,12 +72,12 @@ class MethodTransaction extends Transaction {
    * @return {Promise<*>} Decoded contact call return.
    */
   async call(options, epochNumber) {
-    const hex = await this.method.conflux.cfx.call({ ...this, ...options }, epochNumber);
+    const hex = await this.method.conflux.cfx.call(this._mergeOptions(options), epochNumber);
     return this.method.decodeOutputs(hex);
   }
 
   request(options, epochNumber) {
-    const methodMeta = this.method.conflux.cfx.call.request({ ...this, ...options }, epochNumber);
+    const methodMeta = this.method.conflux.cfx.call.request(this._mergeOptions(options), epochNumber);
     methodMeta.decoder = this.method.decodeOutputs.bind(this.method);
     return methodMeta;
   }
