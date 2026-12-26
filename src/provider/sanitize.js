@@ -1,10 +1,28 @@
+const SENSITIVE_PARAM_INDICES = {
+  cfx_sendTransaction: [1],
+  eth_sendTransaction: [1],
+  personal_sendTransaction: [1],
+  personal_unlockAccount: [1],
+  personal_newAccount: [0],
+  personal_importRawKey: [0, 1],
+  personal_sign: [2],
+};
+
 function sanitizeParams(method, params) {
-  if (method === 'cfx_sendTransaction' && Array.isArray(params) && params.length >= 2) {
-    const sanitized = params.slice();
-    sanitized[1] = '***';
-    return sanitized;
+  const indices = SENSITIVE_PARAM_INDICES[method];
+  if (!indices || !Array.isArray(params)) {
+    return params;
   }
-  return params;
+  let sanitized;
+  for (const idx of indices) {
+    if (idx < params.length) {
+      if (!sanitized) {
+        sanitized = params.slice();
+      }
+      sanitized[idx] = '***';
+    }
+  }
+  return sanitized || params;
 }
 
 function sanitizeRpcPayload(payload) {
@@ -18,4 +36,16 @@ function sanitizeRpcPayload(payload) {
   return { ...payload, params: sanitizedParams };
 }
 
-module.exports = { sanitizeRpcPayload };
+function sanitizeUrl(url) {
+  try {
+    const parsed = new URL(url);
+    if (parsed.origin && parsed.origin !== 'null') {
+      return parsed.origin;
+    }
+    return parsed.host ? `${parsed.protocol}//${parsed.host}` : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+module.exports = { sanitizeRpcPayload, sanitizeUrl };

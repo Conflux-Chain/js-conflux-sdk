@@ -77,15 +77,21 @@ class WebSocketProvider extends BaseProvider {
     return new Promise((resolve, reject) => {
       const client = new Websocket(url, protocols, origin, headers, requestOptions, clientConfig);
       client.onopen = () => resolve(client);
-      client.onerror = e => {
-        if (this.listenerCount('error') > 0) {
-          this.emit('error', e);
-        }
+      client.onerror = () => {
         const safeUrl = sanitizeWsUrl(url);
-        reject(new Error(safeUrl ? `connect to "${safeUrl}" failed` : 'connect failed'));
+        const safeError = new Error(safeUrl ? `connect to "${safeUrl}" failed` : 'connect failed');
+        if (this.listenerCount('error') > 0) {
+          this.emit('error', safeError);
+        }
+        reject(safeError);
       };
       client.onmessage = ({ data }) => this.emit('message', data);
-      client.onclose = ({ code, reason }) => this.emit('close', code, reason);
+      client.onclose = ({ code, reason }) => {
+        if (this.client === client) {
+          this.client = null;
+        }
+        this.emit('close', code, reason);
+      };
     });
   }
 
@@ -183,7 +189,17 @@ class WebSocketProvider extends BaseProvider {
   async _requestBatch(dataArray) {
     await this._send(JSON.stringify(dataArray));
 
-    return Promise.all(dataArray.map(data => this._awaitId(data.id, this.timeout)));
+    const settled = await Promise.allSettled(
+      dataArray.map(data => this._awaitId(data.id, this.timeout)),
+    );
+    return settled.map((item, idx) => (
+      item.status === 'fulfilled'
+        ? item.value
+        : {
+          id: dataArray[idx].id,
+          error: { message: item.reason && item.reason.message ? item.reason.message : 'Batch item failed' },
+        }
+    ));
   }
 
   async close() {
