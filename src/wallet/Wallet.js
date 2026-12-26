@@ -17,11 +17,22 @@ class Wallet extends Map {
   }
 
   /**
-   * Set network id
+   * Set network id and re-key existing accounts for the new network
    * @param {number} networkId
    */
   setNetworkId(networkId) {
     this.networkId = networkId;
+    const entries = [...super.entries()];
+    super.clear();
+    for (const [key, account] of entries) {
+      account.networkId = networkId;
+      let nextKey = key;
+      if (account.address && networkId !== undefined && networkId !== null) {
+        account.address = format.address(account.address, networkId);
+        nextKey = account.address;
+      }
+      super.set(nextKey, account);
+    }
   }
 
   /**

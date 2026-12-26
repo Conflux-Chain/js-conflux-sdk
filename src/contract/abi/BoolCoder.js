@@ -36,7 +36,14 @@ class BoolCoder extends IntegerCoder {
    * @return {boolean}
    */
   decode(stream) {
-    return JSBI.notEqual(super.decode(stream), JSBI.BigInt(0));
+    const value = super.decode(stream);
+    assert(JSBI.equal(value, JSBI.BigInt(0)) || JSBI.equal(value, JSBI.BigInt(1)), {
+      message: 'non-canonical bool encoding: expected 0 or 1',
+      expect: '0 or 1',
+      got: value.toString(),
+      coder: this,
+    });
+    return JSBI.equal(value, JSBI.BigInt(1));
   }
 }
 
