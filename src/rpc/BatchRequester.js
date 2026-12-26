@@ -52,10 +52,24 @@ class BatchRequester {
   }
 
   addTransaction(txOption) {
+    const cloned = txOption && typeof txOption === 'object'
+      ? {
+        ...txOption,
+        ...(Array.isArray(txOption.accessList)
+          ? {
+            accessList: txOption.accessList.map(entry => {
+              if (Array.isArray(entry)) return entry.slice();
+              if (entry && typeof entry === 'object') return { ...entry };
+              return entry;
+            }),
+          }
+          : {}),
+      }
+      : txOption;
     this.add({
       request: {
         method: SEND_TX_METHOD,
-        params: [txOption],
+        params: [cloned],
       },
     });
   }
@@ -108,7 +122,11 @@ class BatchRequester {
       if (data instanceof RPCError) { // If is error direct return
         return data;
       }
-      return this.decoders[i](data);
+      try {
+        return this.decoders[i](data);
+      } catch (err) {
+        return err;
+      }
     });
   }
 
@@ -193,6 +211,15 @@ class BatchRequester {
       if (req.method === SEND_TX_METHOD && req.params[0]) {
         const tx = req.params[0];
         assertTxAddressNetwork(tx, this.conflux.networkId);
+        if (
+          tx.chainId !== undefined
+          && tx.chainId !== null
+          && this.conflux.networkId !== undefined
+          && this.conflux.networkId !== null
+          && Number(tx.chainId) !== Number(this.conflux.networkId)
+        ) {
+          throw new Error(`transaction chainId (${tx.chainId}) does not match current RPC networkId (${this.conflux.networkId})`);
+        }
         const draft = { ...tx };
 
         if (!draft.chainId) {
@@ -217,7 +244,7 @@ class BatchRequester {
           if (!hasMaxPriority) {
             needsMaxPriorityFee = true;
           }
-        } else if (!hasGasPrice) {
+        } else if (!hasGasPrice && this.conflux.defaultGasPrice === undefined) {
           needsGasPrice = true;
         }
 
@@ -305,8 +332,12 @@ class BatchRequester {
           delete draft.maxPriorityFeePerGas;
         }
         if (!isDefined(draft.gasPrice)) {
-          // eslint-disable-next-line no-await-in-loop
-          draft.gasPrice = await getGasPrice();
+          if (this.conflux.defaultGasPrice !== undefined) {
+            draft.gasPrice = this.conflux.defaultGasPrice;
+          } else {
+            // eslint-disable-next-line no-await-in-loop
+            draft.gasPrice = await getGasPrice();
+          }
         }
       }
     }

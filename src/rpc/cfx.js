@@ -477,6 +477,16 @@ class CFX extends RPCMethodFactory {
     // before the addresses are formatted, which removes or replaces their network prefix
     addressUtil.assertTxAddressNetwork(options, this.conflux.networkId);
 
+    if (
+      options.chainId !== undefined
+      && options.chainId !== null
+      && this.conflux.networkId !== undefined
+      && this.conflux.networkId !== null
+      && Number(options.chainId) !== Number(this.conflux.networkId)
+    ) {
+      throw new Error(`transaction chainId (${options.chainId}) does not match current RPC networkId (${this.conflux.networkId})`);
+    }
+
     options.from = this._formatAddress(options.from);
 
     if (options.nonce === undefined) {
@@ -604,6 +614,15 @@ class CFX extends RPCMethodFactory {
    */
   async sendTransaction(options, ...extra) {
     addressUtil.assertTxAddressNetwork(options, this.conflux.networkId);
+    if (
+      options.chainId !== undefined
+      && options.chainId !== null
+      && this.conflux.networkId !== undefined
+      && this.conflux.networkId !== null
+      && Number(options.chainId) !== Number(this.conflux.networkId)
+    ) {
+      throw new Error(`transaction chainId (${options.chainId}) does not match current RPC networkId (${this.conflux.networkId})`);
+    }
 
     if (this.conflux.wallet.has(`${options.from}`)) {
       const rawTx = await this.populateAndSignTransaction(options);

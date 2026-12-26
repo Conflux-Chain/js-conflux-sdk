@@ -66,7 +66,10 @@ class AdvancedRPCUtilities {
       throw new Error('Can not check balance without `from`');
     }
     options = this.conflux._formatCallTx(options);
-    const gasPrice = format.bigInt(options.gasPrice || BigInt(1));
+    const rawGasPrice = options.maxFeePerGas !== undefined && options.maxFeePerGas !== null
+      ? options.maxFeePerGas
+      : (options.gasPrice !== undefined && options.gasPrice !== null ? options.gasPrice : BigInt(1));
+    const gasPrice = format.bigInt(rawGasPrice);
     const txValue = format.bigInt(options.value || BigInt(0));
     const gasFee = gasPrice * estimateResult.gasLimit;
     const storageFee = estimateResult.storageCollateralized * (BigInt(1e18) / BigInt(1024));
