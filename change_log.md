@@ -18,6 +18,7 @@
 * **BREAKING**: `sign.decrypt()` (and `PrivateKeyAccount.decrypt()` / `Wallet.prototype.addKeystore()`) now rejects weak `scrypt` keystores (`n < 1024` or decoded `salt` shorter than 16 bytes) by default and rejects non-string `keystore.address` values.
   * Pass `{ allowWeakKdf: true }` to `sign.decrypt(keystore, password, { allowWeakKdf: true })`, `PrivateKeyAccount.decrypt(keystore, password, networkId, { allowWeakKdf: true })`, or `wallet.addKeystore(keystore, password, { allowWeakKdf: true })` to import legacy weak keystores.
 * Upgrade `@conflux-dev/conflux-address-js` to `2.1.0`. Base32 addresses containing characters outside the CIP-37 alphabet (`i`, `l`, `o` and `q`) are now rejected.
+* **BREAKING**: `HttpProvider` now throws a sanitized `Error` containing only whitelisted metadata (`message`, `code`, `status`, `timeout`, `errno`, and `response.{status, body, text, request.{url, _data}}`) instead of the raw `superagent` error object, preventing URL credentials, paths, query strings, and sensitive headers from leaking via deep internal properties or symbols.
 
 ## v2.6.0
 
