@@ -259,7 +259,7 @@ class Transaction {
     const expectedNetworkId = networkId || this.chainId;
     Reflect.defineProperty(this, '_networkId', { value: expectedNetworkId, configurable: true });
     assertTxAddressNetwork(this, expectedNetworkId);
-    const privateKeyBuffer = format.hexBuffer(privateKey);
+    const privateKeyBuffer = format.hexBuffer(format.privateKey(privateKey));
     const { r, s, v } = ecdsaSign(keccak256(this.encode(false, expectedNetworkId)), privateKeyBuffer);
     this.r = format.hex(r);
     this.s = format.hex(s);

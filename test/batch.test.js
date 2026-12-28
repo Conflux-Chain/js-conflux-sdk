@@ -1,4 +1,4 @@
-const { Conflux, Transaction, CONST, format } = require('../src');
+const { Conflux, Transaction, CONST, format, sign } = require('../src');
 const cfxFormat = require('../src/rpc/types/formatter');
 const BatchRequester = require('../src/rpc/BatchRequester');
 const BaseProvider = require('../src/provider/BaseProvider');
@@ -119,8 +119,8 @@ test('BatchRequester preserves explicit nonce 0', async () => {
   await batch._prepareTxNonce();
 
   expect(batch.requests[0].params[0].nonce).toEqual(0);
-  expect(batch.requests[1].params[0].nonce).toEqual(BigInt(5));
-  expect(batch.requests[2].params[0].nonce).toEqual(BigInt(6));
+  expect(batch.requests[1].params[0].nonce).toEqual(0);
+  expect(batch.requests[2].params[0].nonce).toEqual(BigInt(5));
   expect(spy).toHaveBeenCalledTimes(1);
 
   spy.mockRestore();
@@ -290,7 +290,12 @@ describe('BatchRequester EIP-1559 fee handling', () => {
       storageCollateralized: BigInt(0),
     });
     const batchSpy = jest.spyOn(mockConflux.provider, 'batch').mockImplementation(
-      async reqs => reqs.map((_, i) => `0x${String(i + 1).padStart(64, '0')}`),
+      async reqs => reqs.map((req, i) => {
+        if (req.method === 'cfx_sendRawTransaction') {
+          return format.hex(sign.keccak256(format.hexBuffer(req.params[0])));
+        }
+        return `0x${String(i + 1).padStart(64, '0')}`;
+      }),
     );
     return { mockConflux, mockAccount, batchSpy };
   }

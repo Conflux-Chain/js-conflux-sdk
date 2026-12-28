@@ -19,7 +19,7 @@ class RPCMethodFactory {
     }
   }
 
-  createRPCMethod({ method, requestFormatters = [], responseFormatter = format.any, beforeHook }) {
+  createRPCMethod({ method, requestFormatters = [], responseFormatter = format.any, beforeHook, afterHook }) {
     async function rpcMethod(...args) {
       let result;
       let paramsVerified = false;
@@ -30,7 +30,8 @@ class RPCMethodFactory {
         const params = Array.from(args).map((arg, i) => (requestFormatters[i] ? requestFormatters[i](arg) : arg));
         paramsVerified = true;
         result = await this.conflux.request({ method, params });
-        return responseFormatter(result);
+        const formatted = responseFormatter(result);
+        return afterHook ? afterHook(formatted, params) : formatted;
       } catch (error) {
         error.rpcMethod = method;
         error.paramsVerified = paramsVerified;
@@ -51,7 +52,7 @@ class RPCMethodFactory {
             method,
             params,
           },
-          decoder: responseFormatter,
+          decoder: afterHook ? res => afterHook(responseFormatter(res), params) : responseFormatter,
         };
       } catch (error) {
         error.rpcMethod = method;

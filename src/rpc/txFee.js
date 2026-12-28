@@ -34,7 +34,21 @@ function validateFeeFields(tx) {
   };
 }
 
-async function populateEip1559Fees(tx, { getMaxPriorityFeePerGas, getBaseFeePerGas }) {
+function shouldUseDefaultGasPriceForEip1559(tx, defaultGasPrice) {
+  return !isDefined(tx.gasPrice)
+    && !isDefined(tx.maxFeePerGas)
+    && !isDefined(tx.maxPriorityFeePerGas)
+    && isDefined(defaultGasPrice);
+}
+
+async function populateEip1559Fees(tx, { getMaxPriorityFeePerGas, getBaseFeePerGas, defaultGasPrice } = {}) {
+  if (shouldUseDefaultGasPriceForEip1559(tx, defaultGasPrice)) {
+    const fee = format.bigUInt(defaultGasPrice);
+    tx.maxPriorityFeePerGas = fee;
+    tx.maxFeePerGas = fee;
+    return;
+  }
+
   const hasExplicitPriority = isDefined(tx.maxPriorityFeePerGas);
   const hasExplicitMaxFee = isDefined(tx.maxFeePerGas);
 
@@ -71,5 +85,6 @@ module.exports = {
   isDefined,
   normalizeTxType,
   validateFeeFields,
+  shouldUseDefaultGasPriceForEip1559,
   populateEip1559Fees,
 };

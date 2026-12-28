@@ -14,6 +14,7 @@ const {
   validateFeeFields,
   populateEip1559Fees,
 } = require('./txFee');
+const { verifyRawTxHash } = require('./txHash');
 
 /**
  * @typedef { import('../Transaction').TransactionMeta } TransactionMeta
@@ -227,6 +228,9 @@ class CFX extends RPCMethodFactory {
         requestFormatters: [
           format.hex,
         ],
+        afterHook(result, params) {
+          return verifyRawTxHash(params[0], result);
+        },
       },
       {
         method: 'cfx_getCode',
@@ -347,7 +351,7 @@ class CFX extends RPCMethodFactory {
       {
         method: 'cfx_newFilter',
         requestFormatters: [
-          format.getLogs,
+          this.conflux._formatGetLogs.bind(this.conflux),
         ],
       },
       {
@@ -391,7 +395,7 @@ class CFX extends RPCMethodFactory {
         requestFormatters: [
           format.bigUIntHex,
         ],
-        responseFormatter: format([format.wrapTransaction]),
+        responseFormatter: format([cfxFormat.wrapTransaction]),
       },
       {
         method: 'debug_getTransactionsByBlock',
@@ -399,7 +403,7 @@ class CFX extends RPCMethodFactory {
         requestFormatters: [
           format.blockHash,
         ],
-        responseFormatter: format([format.wrapTransaction]),
+        responseFormatter: format([cfxFormat.wrapTransaction]),
       },
       {
         method: 'debug_getEpochReceiptProofByTransaction',
@@ -560,7 +564,7 @@ class CFX extends RPCMethodFactory {
     // auto fill gasPrice
     if (options.type === CONST.TRANSACTION_TYPE_LEGACY || options.type === CONST.TRANSACTION_TYPE_EIP2930) {
       if (!isDefined(options.gasPrice)) {
-        if (defaultGasPrice === undefined) {
+        if (!isDefined(defaultGasPrice)) {
           const gasPrice = await this.gasPrice();
           options.gasPrice = Number(gasPrice) === 0 ? CONST.MIN_GAS_PRICE : gasPrice;
         } else {
@@ -584,6 +588,7 @@ class CFX extends RPCMethodFactory {
       await populateEip1559Fees(options, {
         getMaxPriorityFeePerGas: () => this.maxPriorityFeePerGas(),
         getBaseFeePerGas,
+        defaultGasPrice,
       });
     }
 

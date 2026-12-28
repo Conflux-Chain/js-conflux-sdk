@@ -18,6 +18,11 @@
 * **BREAKING**: `sign.decrypt()` (and `PrivateKeyAccount.decrypt()` / `Wallet.prototype.addKeystore()`) now rejects weak `scrypt` keystores (`n < 1024` or decoded `salt` shorter than 16 bytes) by default and rejects non-string `keystore.address` values.
   * Pass `{ allowWeakKdf: true }` to `sign.decrypt(keystore, password, { allowWeakKdf: true })`, `PrivateKeyAccount.decrypt(keystore, password, networkId, { allowWeakKdf: true })`, or `wallet.addKeystore(keystore, password, { allowWeakKdf: true })` to import legacy weak keystores.
 * Upgrade `@conflux-dev/conflux-address-js` to `2.1.0`. Base32 addresses containing characters outside the CIP-37 alphabet (`i`, `l`, `o` and `q`) are now rejected.
+* Respect `defaultGasPrice` (including `0`) for EIP-1559 (type 2) transactions in both `cfx.populateTransaction()` and `BatchRequester` when no explicit `gasPrice`, `maxFeePerGas`, or `maxPriorityFeePerGas` is provided.
+* Validate private keys via `format.privateKey()` in `Transaction.sign()` and `Message.sign()` (also covering `PersonalMessage.sign()`) so invalid inputs never leak key material in error messages or stack traces.
+* Fix `BatchRequester` to preserve explicit duplicate nonces (including `0` and `0n`) by using a two-pass assignment that reserves all explicit and raw transaction nonces before auto-assigning remaining transactions.
+* Verify that the transaction hash returned by the node matches `keccak256(rawTx)` after `cfx.sendRawTransaction()`, `conflux.sendRawTransaction()`, and locally signed `cfx_sendRawTransaction` entries in `BatchRequester`, reporting both hashes and noting that the transaction may have already been broadcast on mismatch.
+* Fix `cfx.newFilter()` to validate and format filter parameters with network-aware address checking, and fix `debug_getTransactionsByEpoch` / `debug_getTransactionsByBlock` response formatting (including entries where `nativeTransaction` is `null`).
 
 ## v2.6.0
 

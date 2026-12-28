@@ -1,4 +1,4 @@
-const { Conflux, Transaction, format } = require('../src');
+const { Conflux, Transaction, format, sign: signUtil } = require('../src');
 const { AccessList } = require('../src/primitives/AccessList');
 const { TEST_KEY } = require('./index');
 
@@ -19,7 +19,12 @@ const accessLists = [
 function createConflux(options = {}) {
   const conflux = new Conflux({ url: 'http://localhost:12537', networkId: 1029, ...options });
   const account = conflux.wallet.addPrivateKey(TEST_KEY);
-  const request = jest.spyOn(conflux.provider, 'request').mockResolvedValue('0x1');
+  const request = jest.spyOn(conflux.provider, 'request').mockImplementation(async ({ method, params }) => {
+    if (method === 'cfx_sendRawTransaction') {
+      return format.hex(signUtil.keccak256(format.hexBuffer(params[0])));
+    }
+    return '0x1';
+  });
   return { conflux, account, request };
 }
 
@@ -138,7 +143,12 @@ test('BatchRequester checks before any RPC request', async () => {
 
 test('clients without networkId are not checked', async () => {
   const conflux = new Conflux({ url: 'http://localhost:12537' });
-  const request = jest.spyOn(conflux.provider, 'request').mockResolvedValue('0x1');
+  const request = jest.spyOn(conflux.provider, 'request').mockImplementation(async ({ method, params }) => {
+    if (method === 'cfx_sendRawTransaction') {
+      return format.hex(signUtil.keccak256(format.hexBuffer(params[0])));
+    }
+    return '0x1';
+  });
   await conflux.sendTransaction({ ...common, chainId: 1029, from: TESTNET_ADDRESS, to: MAINNET_ADDRESS });
   expect(request).toHaveBeenCalledTimes(1);
 });

@@ -17,6 +17,7 @@ const Trace = require('./rpc/trace');
 const TxPool = require('./rpc/txpool');
 const BatchRequester = require('./rpc/BatchRequester');
 const AdvancedRPCUtilities = require('./rpc/Advanced');
+const { verifyRawTxHash } = require('./rpc/txHash');
 
 /**
  * @typedef {Object} ConfluxOption
@@ -788,10 +789,12 @@ class Conflux {
    "0xbe007c3eca92d01f3917f33ae983f40681182cf618defe75f490a65aac016914"
    */
   async sendRawTransaction(hex) {
-    return this.request({
+    const rawTx = format.hex(hex);
+    const hash = await this.request({
       method: 'cfx_sendRawTransaction',
-      params: [format.hex(hex)],
+      params: [rawTx],
     });
+    return verifyRawTxHash(rawTx, hash);
   }
 
   /**

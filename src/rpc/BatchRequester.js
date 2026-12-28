@@ -7,8 +7,10 @@ const {
   isDefined,
   normalizeTxType,
   validateFeeFields,
+  shouldUseDefaultGasPriceForEip1559,
   populateEip1559Fees,
 } = require('./txFee');
+const { verifyRawTxHash } = require('./txHash');
 
 const SEND_TX_METHOD = 'cfx_sendTransaction';
 const SEND_RAW_TX_METHOD = 'cfx_sendRawTransaction';
@@ -123,6 +125,9 @@ class BatchRequester {
         return data;
       }
       try {
+        if (_requests[i].method === SEND_RAW_TX_METHOD) {
+          verifyRawTxHash(_requests[i].params[0], data);
+        }
         return this.decoders[i](data);
       } catch (err) {
         return err;
@@ -131,6 +136,7 @@ class BatchRequester {
   }
 
   async _prepareTxNonce() {
+    // Pass 1: record all explicit nonces (including raw transactions) before auto-assigning.
     // eslint-disable-next-line no-plusplus
     for (let i = 0; i < this.requests.length; i++) {
       const req = this.requests[i];
@@ -138,7 +144,23 @@ class BatchRequester {
       if (req.method === SEND_RAW_TX_METHOD) {
         const _tx = Transaction.decodeRaw(req.params[0]);
         this._markNonceUsed(_tx.from, _tx.nonce);
+      } else if (
+        req.method === SEND_TX_METHOD
+        && req.params[0]
+        && req.params[0].from
+        && this.conflux.wallet.has(req.params[0].from)
+      ) {
+        const _nonce = req.params[0].nonce;
+        if (_nonce !== undefined && _nonce !== null) {
+          this._markNonceUsed(req.params[0].from, _nonce);
+        }
       }
+    }
+
+    // Pass 2: assign unused nonces only to transactions without an explicit nonce.
+    // eslint-disable-next-line no-plusplus
+    for (let i = 0; i < this.requests.length; i++) {
+      const req = this.requests[i];
 
       if (
         req.method === SEND_TX_METHOD
@@ -146,14 +168,14 @@ class BatchRequester {
         && req.params[0].from
         && this.conflux.wallet.has(req.params[0].from)
       ) {
-        // prepare nonce
         const from = req.params[0].from;
-        let _nonce = req.params[0].nonce;
-        if (_nonce === undefined || _nonce === null || this._isNonceUsed(from, _nonce)) {
-          _nonce = await this._getNextNonce(from);
-          req.params[0].nonce = _nonce;
+        const _nonce = req.params[0].nonce;
+        if (_nonce === undefined || _nonce === null) {
+          // eslint-disable-next-line no-await-in-loop
+          const nextNonce = await this._getNextNonce(from);
+          req.params[0].nonce = nextNonce;
+          this._markNonceUsed(from, nextNonce);
         }
-        this._markNonceUsed(from, _nonce);
       }
     }
   }
@@ -240,15 +262,17 @@ class BatchRequester {
           throw new Error('`gasPrice` should not be set for EIP-1559 transaction');
         }
 
+        const usesDefault1559Fee = isEip1559 && shouldUseDefaultGasPriceForEip1559(draft, this.conflux.defaultGasPrice);
+
         if (isEip1559) {
-          if (!hasMaxPriority) {
+          if (!hasMaxPriority && !usesDefault1559Fee) {
             needsMaxPriorityFee = true;
           }
-        } else if (!hasGasPrice && this.conflux.defaultGasPrice === undefined) {
+        } else if (!hasGasPrice && !isDefined(this.conflux.defaultGasPrice)) {
           needsGasPrice = true;
         }
 
-        txEntries.push({ tx, draft, isEip1559, hasMaxFee });
+        txEntries.push({ tx, draft, isEip1559, hasMaxFee, usesDefault1559Fee });
       }
     }
 
@@ -273,8 +297,8 @@ class BatchRequester {
 
       const epochsToFetch = [];
       const seenEpochs = new Set();
-      for (const { draft, isEip1559, hasMaxFee } of txEntries) {
-        if (isEip1559 && !hasMaxFee) {
+      for (const { draft, isEip1559, hasMaxFee, usesDefault1559Fee } of txEntries) {
+        if (isEip1559 && !hasMaxFee && !usesDefault1559Fee) {
           const key = format.epochNumber(draft.epochHeight);
           if (!seenEpochs.has(key)) {
             seenEpochs.add(key);
@@ -323,6 +347,7 @@ class BatchRequester {
         await populateEip1559Fees(draft, {
           getMaxPriorityFeePerGas,
           getBaseFeePerGas: () => getBaseFeePerGas(draft.epochHeight),
+          defaultGasPrice: this.conflux.defaultGasPrice,
         });
       } else {
         if (draft.maxFeePerGas === null) {
@@ -332,7 +357,7 @@ class BatchRequester {
           delete draft.maxPriorityFeePerGas;
         }
         if (!isDefined(draft.gasPrice)) {
-          if (this.conflux.defaultGasPrice !== undefined) {
+          if (isDefined(this.conflux.defaultGasPrice)) {
             draft.gasPrice = this.conflux.defaultGasPrice;
           } else {
             // eslint-disable-next-line no-await-in-loop

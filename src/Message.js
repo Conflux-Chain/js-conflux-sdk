@@ -28,7 +28,8 @@ class Message {
    "0x6e913e2b76459f19ebd269b82b51a70e912e909b2f5c002312efc27bcc280f3c29134d382aad0dbd3f0ccc9f0eb8f1dbe3f90141d81574ebb6504156b0d7b95f01"
    */
   static sign(privateKey, messageHash) {
-    const { r, s, v } = ecdsaSign(format.hexBuffer(messageHash), format.hexBuffer(privateKey));
+    const privateKeyBuffer = format.hexBuffer(format.privateKey(privateKey));
+    const { r, s, v } = ecdsaSign(format.hexBuffer(messageHash), privateKeyBuffer);
     const buffer = Buffer.concat([r, s, format.hexBuffer(v)]);
     return format.hex(buffer);
   }

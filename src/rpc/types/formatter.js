@@ -570,7 +570,7 @@ cfxFormat.collateralInfo = format({
 });
 
 cfxFormat.wrapTransaction = format({
-  nativeTransaction: cfxFormat.transaction,
+  nativeTransaction: cfxFormat.transaction.$or(null),
   ethTransaction: format.any,
 });
 

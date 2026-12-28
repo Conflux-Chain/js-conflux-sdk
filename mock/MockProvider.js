@@ -2,6 +2,8 @@
 const EventEmitter = require('events');
 const lodash = require('lodash');
 const { toHex, padHex, randomPick, randomHex, HexStruct } = require('./util');
+const { keccak256 } = require('../src/util/sign');
+const format = require('../src/util/format');
 
 const addressStruct = new HexStruct('0xa0', { address: 4 }, 40);
 const blockHashStruct = new HexStruct('0xb0', { epochNumber: 6, blockIndex: 2 }, 64);
@@ -357,8 +359,11 @@ class MockProvider extends EventEmitter {
     };
   }
 
-  cfx_sendRawTransaction() {
-    return randomHex(64);
+  cfx_sendRawTransaction(rawTx) {
+    if (rawTx === undefined) {
+      return randomHex(64);
+    }
+    return format.hex(keccak256(format.hexBuffer(rawTx)));
   }
 
   cfx_sendTransaction() {
