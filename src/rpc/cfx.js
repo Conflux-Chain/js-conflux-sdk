@@ -313,11 +313,6 @@ class CFX extends RPCMethodFactory {
       }, */
       {
         method: 'cfx_getLogs',
-        beforeHook(options) {
-          if (options.blockHashes !== undefined && (options.fromEpoch !== undefined || options.toEpoch !== undefined)) {
-            throw new Error('OverrideError, do not use `blockHashes` with `fromEpoch` or `toEpoch`, cause only `blockHashes` will take effect');
-          }
-        },
         requestFormatters: [
           this.conflux._formatGetLogs.bind(this.conflux),
         ],
