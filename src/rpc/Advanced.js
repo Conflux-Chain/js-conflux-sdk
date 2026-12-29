@@ -95,20 +95,23 @@ class AdvancedRPCUtilities {
       const rpcGasPrice = await this.conflux.cfx.gasPrice();
       return Number(rpcGasPrice) === 0 ? CONST.MIN_GAS_PRICE : rpcGasPrice;
     };
+    const resolveEip1559FeeCap = async getBaseFee => {
+      const feeDraft = {};
+      if (isDefined(options.maxPriorityFeePerGas)) {
+        feeDraft.maxPriorityFeePerGas = options.maxPriorityFeePerGas;
+      }
+      await populateEip1559Fees(feeDraft, {
+        getMaxPriorityFeePerGas: () => this.conflux.cfx.maxPriorityFeePerGas(),
+        getBaseFeePerGas: getBaseFee,
+      });
+      return feeDraft.maxFeePerGas;
+    };
     const resolveGasPrice = async () => {
       if (isDefined(options.maxFeePerGas)) {
         return options.maxFeePerGas;
       }
       if (normalizedType === CONST.TRANSACTION_TYPE_EIP1559 || isDefined(options.maxPriorityFeePerGas)) {
-        const feeDraft = {};
-        if (isDefined(options.maxPriorityFeePerGas)) {
-          feeDraft.maxPriorityFeePerGas = options.maxPriorityFeePerGas;
-        }
-        await populateEip1559Fees(feeDraft, {
-          getMaxPriorityFeePerGas: () => this.conflux.cfx.maxPriorityFeePerGas(),
-          getBaseFeePerGas,
-        });
-        return feeDraft.maxFeePerGas;
+        return resolveEip1559FeeCap(getBaseFeePerGas);
       }
       if (isDefined(options.gasPrice)) {
         return options.gasPrice;
@@ -116,12 +119,7 @@ class AdvancedRPCUtilities {
       if (!isDefined(normalizedType)) {
         const detectedBaseFee = await getBaseFeePerGas();
         if (isDefined(detectedBaseFee)) {
-          const feeDraft = {};
-          await populateEip1559Fees(feeDraft, {
-            getMaxPriorityFeePerGas: () => this.conflux.cfx.maxPriorityFeePerGas(),
-            getBaseFeePerGas: () => Promise.resolve(detectedBaseFee),
-          });
-          return feeDraft.maxFeePerGas;
+          return resolveEip1559FeeCap(() => Promise.resolve(detectedBaseFee));
         }
       }
       return resolveLegacyGasPrice();

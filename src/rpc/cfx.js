@@ -11,6 +11,7 @@ const RPCTypes = require('./types/index');
 const {
   isDefined,
   normalizeTxType,
+  normalizeEip1559GasPrice,
   validateFeeFields,
   populateEip1559Fees,
 } = require('./txFee');
@@ -562,12 +563,8 @@ class CFX extends RPCMethodFactory {
     }
     // auto fill maxPriorityFeePerGas and maxFeePerGas
     if (options.type === CONST.TRANSACTION_TYPE_EIP1559) {
-      if (isDefined(options.gasPrice)) {
-        const fee = format.bigUInt(options.gasPrice);
-        options.maxFeePerGas = fee;
-        options.maxPriorityFeePerGas = fee;
-        delete options.gasPrice;
-      } else if (options.gasPrice === null) {
+      normalizeEip1559GasPrice(options);
+      if (options.gasPrice === null) {
         delete options.gasPrice;
       }
 
