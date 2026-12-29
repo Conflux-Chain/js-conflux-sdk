@@ -35,11 +35,11 @@ function cloneTxOption(txOption) {
     return txOption;
   }
   const cloned = { ...txOption };
-  if (Object.hasOwn(cloned, 'data')) {
+  if (Object.prototype.hasOwnProperty.call(cloned, 'data')) {
     cloned.data = cloneBinary(cloned.data);
   }
   for (const field of ['from', 'to']) {
-    if (Object.hasOwn(cloned, field)) {
+    if (Object.prototype.hasOwnProperty.call(cloned, field)) {
       cloned[field] = cloneAddress(cloned[field]);
     }
   }

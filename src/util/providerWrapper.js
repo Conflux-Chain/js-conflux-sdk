@@ -63,13 +63,13 @@ function prepareAndValidateFees(txInfo) {
   }
 }
 
-async function populateTxFees(txInfo, { getMaxPriorityFeePerGas, getBlock }) {
+async function populateTxFees(txInfo, { getMaxPriorityFeePerGas, getLatestBlock }) {
   if (isEip1559Tx(txInfo)) {
     txInfo.type = TRANSACTION_TYPE_EIP1559;
     await populateEip1559Fees(txInfo, {
       getMaxPriorityFeePerGas,
       getBaseFeePerGas: async () => {
-        const block = await getBlock(format.epochNumber(txInfo.epochHeight));
+        const block = await getLatestBlock();
         return block && block.baseFeePerGas;
       },
     });
@@ -87,9 +87,9 @@ async function useEthereumPrepareTx(txInfo, callRPC) {
   }
   await populateTxFees(txInfo, {
     getMaxPriorityFeePerGas: () => callRPC({ method: 'eth_maxPriorityFeePerGas', params: [] }),
-    getBlock: blockNumber => callRPC({
+    getLatestBlock: () => callRPC({
       method: 'eth_getBlockByNumber',
-      params: [blockNumber, false],
+      params: ['latest', false],
     }),
   });
   if (!txInfo.nonce) {
@@ -179,7 +179,7 @@ async function useConfluxPrepareTx(txInfo, callRPC) {
   prepareAndValidateFees(txInfo);
   await populateTxFees(txInfo, {
     getMaxPriorityFeePerGas: () => callRPC('cfx_maxPriorityFeePerGas'),
-    getBlock: epochNumber => callRPC('cfx_getBlockByEpochNumber', epochNumber, false),
+    getLatestBlock: () => callRPC('cfx_getBlockByEpochNumber', 'latest_state', false),
   });
   if (!txInfo.nonce) {
     txInfo.nonce = await callRPC('cfx_getNextNonce', txInfo.from);
