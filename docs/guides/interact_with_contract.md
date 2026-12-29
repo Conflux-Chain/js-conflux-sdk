@@ -162,7 +162,6 @@ let logs = await conflux.cfx.getLogs({
   fromEpoch: 100,
   toEpoch: 200,
   address: 'cfx:type.contract:acc7uawf5ubtnmezvhu9dhc6sghea0403y2dgpyfjp',
-  limit: 100
 });
 
 /*
