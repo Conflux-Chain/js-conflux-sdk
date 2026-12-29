@@ -1,6 +1,7 @@
 const Transaction = require('../Transaction');
 const { MIN_GAS_PRICE, TRANSACTION_TYPE_EIP2930, TRANSACTION_TYPE_EIP1559, EPOCH_NUMBER } = require('../CONST');
 const cfxFormat = require('../rpc/types/formatter');
+const JSBI = require('./jsbi');
 const {
   isDefined,
   cloneTxOption,
@@ -64,7 +65,7 @@ function prepareAndValidateFees(txInfo) {
   validateFeeFields(txInfo);
 }
 
-async function populateTxFees(txInfo, { getMaxPriorityFeePerGas, getLatestBlock }) {
+async function populateTxFees(txInfo, { getMaxPriorityFeePerGas, getLatestBlock, getGasPrice }) {
   let cachedBaseFee;
   let hasFetchedBaseFee = false;
   const getBaseFeePerGas = async () => {
@@ -105,7 +106,29 @@ async function populateTxFees(txInfo, { getMaxPriorityFeePerGas, getLatestBlock 
     }
   }
   if (!isDefined(txInfo.gasPrice)) {
-    txInfo.gasPrice = MIN_GAS_PRICE;
+    let fallbackPrice = JSBI.BigInt(MIN_GAS_PRICE);
+    if (getGasPrice) {
+      try {
+        const rpcPrice = await getGasPrice();
+        if (isDefined(rpcPrice)) {
+          const normalizedRpcPrice = format.bigUInt(rpcPrice);
+          if (JSBI.greaterThan(normalizedRpcPrice, fallbackPrice)) {
+            fallbackPrice = normalizedRpcPrice;
+          }
+        }
+      } catch (err) {
+        if (!isUnsupportedRpcMethodError(err)) {
+          throw err;
+        }
+      }
+    }
+    if (isDefined(cachedBaseFee)) {
+      const normalizedBaseFee = format.bigUInt(cachedBaseFee);
+      if (JSBI.greaterThan(normalizedBaseFee, fallbackPrice)) {
+        fallbackPrice = normalizedBaseFee;
+      }
+    }
+    txInfo.gasPrice = fallbackPrice;
   }
 }
 
@@ -131,6 +154,7 @@ async function useEthereumPrepareTx(txInfo, callRPC, trustedNetworkId) {
         method: 'eth_getBlockByNumber',
         params: ['latest', false],
       }),
+      getGasPrice: () => callRPC({ method: 'eth_gasPrice', params: [] }),
     }),
     !isDefined(txInfo.nonce)
       ? callRPC({ method: 'eth_getTransactionCount', params: [txInfo.from] }).then(nonce => { txInfo.nonce = nonce; })
@@ -226,6 +250,7 @@ async function useConfluxPrepareTx(txInfo, callRPC, trustedNetworkId) {
     populateTxFees(txInfo, {
       getMaxPriorityFeePerGas: () => callRPC('cfx_maxPriorityFeePerGas'),
       getLatestBlock: () => callRPC('cfx_getBlockByEpochNumber', EPOCH_NUMBER.LATEST_STATE, false),
+      getGasPrice: () => callRPC('cfx_gasPrice'),
     }),
     !isDefined(txInfo.nonce)
       ? callRPC('cfx_getNextNonce', txInfo.from).then(nonce => { txInfo.nonce = nonce; })
@@ -233,10 +258,14 @@ async function useConfluxPrepareTx(txInfo, callRPC, trustedNetworkId) {
   ]);
 
   let effectiveNetworkId;
-  if (isDefined(trustedNetworkId)) {
+  if (nodeStatus && isDefined(nodeStatus.networkId)) {
+    const statusNetworkId = format.uInt(nodeStatus.networkId);
+    if (isDefined(trustedNetworkId) && format.uInt(trustedNetworkId) !== statusNetworkId) {
+      throw new Error(`configured networkId (${trustedNetworkId}) does not match node networkId (${statusNetworkId})`);
+    }
+    effectiveNetworkId = statusNetworkId;
+  } else if (isDefined(trustedNetworkId)) {
     effectiveNetworkId = format.uInt(trustedNetworkId);
-  } else if (nodeStatus && isDefined(nodeStatus.networkId)) {
-    effectiveNetworkId = format.uInt(nodeStatus.networkId);
   } else if (nodeStatus && isDefined(nodeStatus.chainId)) {
     effectiveNetworkId = format.uInt(nodeStatus.chainId);
   } else {

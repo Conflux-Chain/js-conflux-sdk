@@ -14,7 +14,9 @@ const {
   normalizeEip1559GasPrice,
   validateFeeFields,
   populateEip1559Fees,
+  isUnsupportedRpcMethodError,
 } = require('./txFee');
+const JSBI = require('../util/jsbi');
 
 /**
  * @typedef { import('../Transaction').TransactionMeta } TransactionMeta
@@ -515,13 +517,26 @@ class CFX extends RPCMethodFactory {
       return baseFeePerGas;
     };
 
+    let autoSelectedEip1559 = false;
+    const pre1559Type = options.accessList ? CONST.TRANSACTION_TYPE_EIP2930 : CONST.TRANSACTION_TYPE_LEGACY;
     if (!isDefined(options.type)) {
       if (hasMaxFee || hasMaxPriority) {
         options.type = CONST.TRANSACTION_TYPE_EIP1559;
       } else {
-        const detectedBaseFee = await getBaseFeePerGas();
-        const pre1559Type = options.accessList ? CONST.TRANSACTION_TYPE_EIP2930 : CONST.TRANSACTION_TYPE_LEGACY;
-        options.type = isDefined(detectedBaseFee) ? CONST.TRANSACTION_TYPE_EIP1559 : pre1559Type;
+        try {
+          const detectedBaseFee = await getBaseFeePerGas();
+          if (isDefined(detectedBaseFee)) {
+            options.type = CONST.TRANSACTION_TYPE_EIP1559;
+            autoSelectedEip1559 = true;
+          } else {
+            options.type = pre1559Type;
+          }
+        } catch (err) {
+          if (!isUnsupportedRpcMethodError(err)) {
+            throw err;
+          }
+          options.type = pre1559Type;
+        }
       }
     }
 
@@ -548,8 +563,7 @@ class CFX extends RPCMethodFactory {
       }
     }
 
-    // auto fill gasPrice
-    if (options.type === CONST.TRANSACTION_TYPE_LEGACY || options.type === CONST.TRANSACTION_TYPE_EIP2930) {
+    const populateLegacyGasPrice = async () => {
       if (!isDefined(options.gasPrice)) {
         if (defaultGasPrice === undefined) {
           const gasPrice = await this.gasPrice();
@@ -557,9 +571,20 @@ class CFX extends RPCMethodFactory {
         } else {
           options.gasPrice = defaultGasPrice;
         }
+        if (isDefined(baseFeePerGas)) {
+          const normalizedBaseFee = format.bigUInt(baseFeePerGas);
+          if (JSBI.greaterThan(normalizedBaseFee, format.bigUInt(options.gasPrice))) {
+            options.gasPrice = normalizedBaseFee;
+          }
+        }
       }
       delete options.maxFeePerGas;
       delete options.maxPriorityFeePerGas;
+    };
+
+    // auto fill gasPrice
+    if (options.type === CONST.TRANSACTION_TYPE_LEGACY || options.type === CONST.TRANSACTION_TYPE_EIP2930) {
+      await populateLegacyGasPrice();
     }
     // auto fill maxPriorityFeePerGas and maxFeePerGas
     if (options.type === CONST.TRANSACTION_TYPE_EIP1559) {
@@ -568,10 +593,18 @@ class CFX extends RPCMethodFactory {
         delete options.gasPrice;
       }
 
-      await populateEip1559Fees(options, {
-        getMaxPriorityFeePerGas: () => this.maxPriorityFeePerGas(),
-        getBaseFeePerGas,
-      });
+      try {
+        await populateEip1559Fees(options, {
+          getMaxPriorityFeePerGas: () => this.maxPriorityFeePerGas(),
+          getBaseFeePerGas,
+        });
+      } catch (err) {
+        if (!autoSelectedEip1559 || !isUnsupportedRpcMethodError(err)) {
+          throw err;
+        }
+        options.type = pre1559Type;
+        await populateLegacyGasPrice();
+      }
     }
 
     return options;

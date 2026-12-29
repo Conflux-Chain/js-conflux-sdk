@@ -1,9 +1,15 @@
-const { Conflux } = require('../src');
+const { Conflux, Transaction, sign } = require('../src');
 const { wrapEthereum, wrapConflux } = require('../src/util/providerWrapper');
 
 const TESTNET_USER = 'cfxtest:aak2rra2njvd77ezwjvx04kkds9fzagfe6d5r8e957';
 const HEX_USER = '0x1111111111111111111111111111111111111111';
-const VALID_SIG = `0x${'11'.repeat(32)}${'22'.repeat(32)}1b`;
+const TEST_PK_BUF = Buffer.from('0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef', 'hex');
+
+function mockEthSign({ params }) {
+  const hash = Buffer.from(params[1].slice(2), 'hex');
+  const { r, s, v } = sign.ecdsaSign(hash, TEST_PK_BUF);
+  return `0x${r.toString('hex')}${s.toString('hex')}${(v + 27).toString(16).padStart(2, '0')}`;
+}
 
 describe('Advanced.estimateGasAndCollateralAdvance and providerWrapper', () => {
   test('conflux.estimateGasAndCollateralAdvance delegates to this.advanced and supports maxFeePerGas', async () => {
@@ -33,7 +39,7 @@ describe('Advanced.estimateGasAndCollateralAdvance and providerWrapper', () => {
 
   test('wrapEthereum forwards typed/accessList Ethereum txs, validates networkId against connected chain, and falls back to legacy fees when priority-fee RPC is unsupported', async () => {
     const prevEthereum = global.ethereum;
-    global.ethereum = { selectedAddress: HEX_USER, request: async () => VALID_SIG };
+    global.ethereum = { selectedAddress: HEX_USER, request: async payload => mockEthSign(payload) };
     try {
       const forwarded = [];
       const mockProvider = {
@@ -52,7 +58,10 @@ describe('Advanced.estimateGasAndCollateralAdvance and providerWrapper', () => {
             return '0x0';
           }
           if (payload.method === 'eth_getBlockByNumber') {
-            return { baseFeePerGas: '0x3b9aca00' };
+            return { baseFeePerGas: '0x77359400' }; // 2 GDrip (> MIN_GAS_PRICE)
+          }
+          if (payload.method === 'eth_gasPrice') {
+            return '0x3b9aca00'; // 1 GDrip
           }
           if (payload.method === 'eth_maxPriorityFeePerGas') {
             const err = new Error('Method not found');
@@ -85,12 +94,15 @@ describe('Advanced.estimateGasAndCollateralAdvance and providerWrapper', () => {
         params: [{ from: HEX_USER, to: TESTNET_USER, networkId: 1, gas: '0x5208', storageLimit: '0x0', gasPrice: '0x1' }],
       })).rejects.toThrow(/does not match expected networkId/);
 
-      // Auto-selected fee discovery falls back to legacy gasPrice when priority fee RPC is unsupported
+      // Auto-selected fee discovery falls back to legacy gasPrice covering cached baseFeePerGas
       const fallbackRes = await mockProvider.request({
         method: 'eth_sendTransaction',
         params: [{ from: HEX_USER, to: HEX_USER, gas: '0x5208', storageLimit: '0x0' }],
       });
       expect(fallbackRes).toBe('0xhash');
+      const rawSend = forwarded.find(req => req.method === 'eth_sendRawTransaction');
+      const decodedFallback = Transaction.decodeRaw(rawSend.params[0]);
+      expect(decodedFallback.gasPrice).toEqual(BigInt('2000000000'));
     } finally {
       if (prevEthereum === undefined) {
         delete global.ethereum;
@@ -102,7 +114,7 @@ describe('Advanced.estimateGasAndCollateralAdvance and providerWrapper', () => {
 
   test('wrapConflux omits null gas/storageLimit from estimate input while preserving explicit zero storageLimit', async () => {
     const prevEthereum = global.ethereum;
-    global.ethereum = { selectedAddress: HEX_USER, request: async () => VALID_SIG };
+    global.ethereum = { selectedAddress: HEX_USER, request: async payload => mockEthSign(payload) };
     try {
       let seenEstimateArg;
       const mockProvider = {
@@ -153,6 +165,29 @@ describe('Advanced.estimateGasAndCollateralAdvance and providerWrapper', () => {
         nonce: '0x0',
         gasPrice: '0x1',
       })).rejects.toThrow(/does not match node chainId/);
+      // Configured networkId conflicting with node status.networkId must be rejected
+      const mismatchedProvider = {
+        call: async method => {
+          if (method === 'cfx_getStatus') {
+            return { chainId: '0x405', networkId: '0x405' };
+          }
+          if (method === 'cfx_epochNumber') {
+            return '0x10';
+          }
+          if (method === 'cfx_getNextNonce') {
+            return '0x0';
+          }
+          return '0xhash';
+        },
+      };
+      wrapConflux(mismatchedProvider, { networkId: 1 });
+      await expect(mismatchedProvider.call('cfx_sendTransaction', {
+        from: HEX_USER,
+        to: TESTNET_USER,
+        gas: '0x5208',
+        storageLimit: '0x0',
+        gasPrice: '0x1',
+      })).rejects.toThrow(/configured networkId.*does not match node networkId/);
     } finally {
       if (prevEthereum === undefined) {
         delete global.ethereum;

@@ -133,9 +133,10 @@ class AdvancedRPCUtilities {
           patch: { gasPrice: options.gasPrice },
         };
       }
+      let detectedBaseFee;
       if (!isDefined(normalizedType)) {
         try {
-          const detectedBaseFee = await getBaseFeePerGas();
+          detectedBaseFee = await getBaseFeePerGas();
           if (isDefined(detectedBaseFee)) {
             return await resolveEip1559FeeCap(() => Promise.resolve(detectedBaseFee));
           }
@@ -145,7 +146,13 @@ class AdvancedRPCUtilities {
           }
         }
       }
-      const legacyPrice = await resolveLegacyGasPrice();
+      let legacyPrice = await resolveLegacyGasPrice();
+      if (isDefined(detectedBaseFee)) {
+        const normalizedBaseFee = format.bigUInt(detectedBaseFee);
+        if (JSBI.greaterThan(normalizedBaseFee, format.bigUInt(legacyPrice))) {
+          legacyPrice = normalizedBaseFee;
+        }
+      }
       return {
         price: legacyPrice,
         patch: { gasPrice: legacyPrice },
