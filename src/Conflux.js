@@ -114,6 +114,7 @@ class Conflux {
     this.useVerboseAddress = useVerboseAddress;
     this._networkRefreshGen = 0;
     this._pendingNetworkRefreshGen = null;
+    this._mismatchedChainContext = null;
 
     /**
      * pos RPC methods
@@ -307,10 +308,24 @@ class Conflux {
   /**
    * @private
    */
+  _assertNotMismatchedChainContext(provider = this.provider, url = provider && provider.url) {
+    if (
+      this._mismatchedChainContext
+      && this._mismatchedChainContext.provider === provider
+      && this._mismatchedChainContext.url === url
+    ) {
+      throw new Error(this._mismatchedChainContext.message);
+    }
+  }
+
+  /**
+   * @private
+   */
   _captureNetworkContext() {
     if (this._pendingNetworkRefreshGen !== null) {
       throw new Error('Cannot prepare or send transaction while updateNetworkId is in progress');
     }
+    this._assertNotMismatchedChainContext();
     return {
       provider: this.provider,
       url: this.provider && this.provider.url,
@@ -330,6 +345,7 @@ class Conflux {
     ) {
       throw new Error(`Provider or network changed during ${operation}`);
     }
+    this._assertNotMismatchedChainContext(ctx.provider, ctx.url);
   }
 
   /**
@@ -418,8 +434,18 @@ class Conflux {
         }
         const { networkId, chainId } = status;
         if (this._configuredChainId !== undefined && chainId !== undefined && chainId !== null) {
-          assertTxChainId({ chainId }, this._configuredChainId);
+          try {
+            assertTxChainId({ chainId }, this._configuredChainId);
+          } catch (err) {
+            this._mismatchedChainContext = {
+              provider: ctx.provider,
+              url: ctx.url,
+              message: err.message,
+            };
+            throw err;
+          }
         }
+        this._mismatchedChainContext = null;
         this.networkId = networkId;
         if (chainId !== undefined && chainId !== null) {
           this._setDiscoveredChainId(chainId, ctx.provider, ctx.url, ctx.gen);

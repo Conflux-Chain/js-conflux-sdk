@@ -492,17 +492,7 @@ class CFX extends RPCMethodFactory {
     const ctx = this.conflux._captureNetworkContext();
     const tx = cloneTxOption(options);
     await this._populateTransaction(tx, ctx);
-    ['type', 'gasPrice', 'maxFeePerGas', 'maxPriorityFeePerGas'].forEach(field => {
-      if (!(field in tx)) {
-        delete options[field];
-      }
-    });
-    ['from', 'nonce', 'chainId', 'epochHeight', 'type', 'gas', 'storageLimit', 'gasPrice', 'maxFeePerGas', 'maxPriorityFeePerGas'].forEach(field => {
-      if (field in tx) {
-        options[field] = tx[field];
-      }
-    });
-    return options;
+    return tx;
   }
 
   async _populateTransaction(tx, ctx) {

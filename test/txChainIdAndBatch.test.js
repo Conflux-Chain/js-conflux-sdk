@@ -57,11 +57,35 @@ describe('Conflux & CFX chainId validation', () => {
     });
 
     // Configured chainId mismatch during updateNetworkId rejects before mutating state
+    // and blocks subsequent sends against that mismatched provider/URL
     const pinned = new Conflux({ networkId: 1, chainId: 1 });
     pinned.getStatus = jest.fn(async () => ({ networkId: 1029, chainId: 1029 }));
+    pinned.request = jest.fn(async () => '0xhash');
     await expect(pinned.updateNetworkId()).rejects.toThrow(/chainId.*does not match/);
     expect(pinned.networkId).toBe(1);
     expect(pinned.chainId).toBe(1);
+    await expect(pinned.sendTransaction({
+      from: TESTNET_USER,
+      to: TESTNET_USER,
+    }, 'password')).rejects.toThrow(/chainId.*does not match/);
+    expect(pinned.request).not.toHaveBeenCalled();
+
+    // populateTransaction returns a populated snapshot unaffected by caller mutating options mid-flight
+    const popConflux = new Conflux({ networkId: 1, chainId: 1 });
+    const liveOptions = { from: TESTNET_USER, to: TESTNET_USER, value: 1, gasPrice: 1 };
+    popConflux.advanced.getNextUsableNonce = async () => {
+      liveOptions.data = '0xdeadbeef';
+      return BigInt(1);
+    };
+    popConflux.cfx.epochNumber = async () => BigInt(10);
+    popConflux.cfx.getBlockByEpochNumber = async () => ({ baseFeePerGas: null });
+    popConflux.cfx.estimateGasAndCollateral = async () => ({
+      gasLimit: BigInt(21000),
+      storageCollateralized: BigInt(0),
+    });
+    const populated = await popConflux.cfx.populateTransaction(liveOptions);
+    expect(populated.data).toBeUndefined();
+    expect(populated.gas).toBe(21000);
   });
 });
 
@@ -145,5 +169,43 @@ describe('BatchRequester fixes', () => {
 
     expect(gasPriceSpy).not.toHaveBeenCalled();
     expect(batch.requests[0].params[0].gasPrice).toBe(BigInt(123456));
+  });
+
+  test('execute aborts if wallet signing eligibility changes mid-flight and snapshots non-tx requests', async () => {
+    const conflux = new Conflux({ networkId: 1, chainId: 1 });
+    const account = conflux.wallet.addPrivateKey(TEST_PK);
+    conflux.cfx.epochNumber = async () => {
+      conflux.wallet.delete(account.address);
+      return BigInt(10);
+    };
+    conflux.cfx.gasPrice = async () => BigInt(1);
+    conflux.cfx.getNextNonce = async () => BigInt(0);
+    conflux.provider.batch = jest.fn(async () => ['0xhash']);
+
+    const batch = conflux.BatchRequest();
+    batch.addTransaction({ from: account.address, to: TESTNET_USER, gas: 21000, storageLimit: 0, gasPrice: 1 });
+    await expect(batch.execute()).rejects.toThrow(/removed from wallet during batch execute/);
+    expect(conflux.provider.batch).not.toHaveBeenCalled();
+
+    // Non-tx request mutation during execute() must not alter the submitted method/params
+    const conflux2 = new Conflux({ networkId: 1, chainId: 1 });
+    const readReq = { method: 'cfx_getBalance', params: [TESTNET_USER] };
+    conflux2.cfx.epochNumber = async () => {
+      readReq.method = 'cfx_sendRawTransaction';
+      readReq.params[0] = '0xbad';
+      return BigInt(10);
+    };
+    conflux2.cfx.gasPrice = async () => BigInt(1);
+    const seenBatch = [];
+    conflux2.provider.batch = async reqs => {
+      seenBatch.push(...reqs);
+      return ['0x0', '0xtxhash'];
+    };
+    const batch2 = conflux2.BatchRequest();
+    batch2.add({ request: readReq, decoder: x => x });
+    batch2.addTransaction({ from: TESTNET_USER, to: TESTNET_USER, gas: 21000, storageLimit: 0, gasPrice: 1 });
+    await batch2.execute();
+    expect(seenBatch[0].method).toBe('cfx_getBalance');
+    expect(seenBatch[0].params).toEqual([TESTNET_USER]);
   });
 });

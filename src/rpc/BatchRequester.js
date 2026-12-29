@@ -102,8 +102,24 @@ class BatchRequester {
         if (req.method === SEND_RAW_TX_METHOD && req.params[0]) {
           return { ...req, params: [format.hex(req.params[0]), ...req.params.slice(1)] };
         }
-        return req;
+        return { ...req, params: Array.isArray(req.params) ? req.params.slice() : req.params };
       });
+      const signingDecisions = new Map();
+      for (const req of workingRequests) {
+        if (req.method === SEND_TX_METHOD && req.params[0]) {
+          const from = req.params[0].from;
+          const shouldLocalSign = Boolean(from && this.conflux.wallet.has(from));
+          // eslint-disable-next-line no-await-in-loop
+          const expectedAccount = shouldLocalSign ? await this.conflux.wallet.get(`${from}`) : null;
+          signingDecisions.set(req, { shouldLocalSign, expectedAccount });
+        }
+      }
+      if (this._batchGen !== startGen) {
+        throw new Error('BatchRequester was cleared during execute()');
+      }
+      if (ctx) {
+        this.conflux._assertNetworkContext(ctx, 'batch execute');
+      }
       const nonceState = {
         accountNextNonces: { ...this.accountNextNonces },
         accountUsedNonces: Object.fromEntries(
@@ -113,8 +129,8 @@ class BatchRequester {
 
       // prepare transaction nonce and sign it on execution-local copies
       const _requests = [];
-      const { decodedRawTxs } = await this._prepareTxCommonInfo(workingRequests);
-      await this._prepareTxNonce(workingRequests, nonceState, decodedRawTxs);
+      const { decodedRawTxs } = await this._prepareTxCommonInfo(workingRequests, signingDecisions);
+      await this._prepareTxNonce(workingRequests, nonceState, decodedRawTxs, signingDecisions);
       await this._prepareGasAndStorage(workingRequests, ctx);
       if (this._batchGen !== startGen) {
         throw new Error('BatchRequester was cleared during execute()');
@@ -127,21 +143,33 @@ class BatchRequester {
         const req = workingRequests[i];
 
         if (req.method === SEND_TX_METHOD && req.params[0]) {
-          if (req.params[0].from && this.conflux.wallet.has(req.params[0].from)) {
+          const from = req.params[0].from;
+          const decision = signingDecisions.get(req);
+          if (decision && decision.shouldLocalSign) {
+            if (!from || !this.conflux.wallet.has(from)) {
+              throw new Error(`Account ${from} was removed from wallet during batch execute`);
+            }
             // sign transaction
-            const from = req.params[0].from;
+            // eslint-disable-next-line no-await-in-loop
             const account = await this.conflux.wallet.get(`${from}`);
+            if (account !== decision.expectedAccount) {
+              throw new Error(`Account ${from} changed in wallet during batch execute`);
+            }
             if (this._batchGen !== startGen) {
               throw new Error('BatchRequester was cleared during execute()');
             }
             if (ctx) {
               this.conflux._assertNetworkContext(ctx, 'batch execute');
             }
+            // eslint-disable-next-line no-await-in-loop
             const signedTx = await account.signTransaction(req.params[0]);
             // change method to cfx_sendRawTransaction
             req.method = SEND_RAW_TX_METHOD;
             req.params = [signedTx.serialize()];
           } else {
+            if (from && this.conflux.wallet.has(from)) {
+              throw new Error(`Account ${from} was added to wallet during batch execute`);
+            }
             req.params[0] = this.conflux._formatCallTx(req.params[0]);
           }
         }
@@ -175,7 +203,7 @@ class BatchRequester {
     }
   }
 
-  async _prepareTxNonce(requests = this.requests, nonceState = this, decodedRawTxs = new Map()) {
+  async _prepareTxNonce(requests = this.requests, nonceState = this, decodedRawTxs = new Map(), signingDecisions = null) {
     // eslint-disable-next-line no-plusplus
     for (let i = 0; i < requests.length; i++) {
       const req = requests[i];
@@ -185,25 +213,27 @@ class BatchRequester {
         this._markNonceUsed(_tx.from, _tx.nonce, nonceState);
       }
 
-      if (
-        req.method === SEND_TX_METHOD
-        && req.params[0]
-        && req.params[0].from
-        && this.conflux.wallet.has(req.params[0].from)
-      ) {
-        // prepare nonce
-        const from = req.params[0].from;
-        let _nonce = req.params[0].nonce;
-        if (_nonce === undefined || _nonce === null || this._isNonceUsed(from, _nonce, nonceState)) {
-          _nonce = await this._getNextNonce(from, nonceState);
-          req.params[0].nonce = _nonce;
+      if (req.method === SEND_TX_METHOD && req.params[0]) {
+        const decision = signingDecisions && signingDecisions.get(req);
+        const shouldLocalSign = decision
+          ? decision.shouldLocalSign
+          : Boolean(req.params[0].from && this.conflux.wallet.has(req.params[0].from));
+        if (shouldLocalSign) {
+          // prepare nonce
+          const from = req.params[0].from;
+          let _nonce = req.params[0].nonce;
+          if (_nonce === undefined || _nonce === null || this._isNonceUsed(from, _nonce, nonceState)) {
+            // eslint-disable-next-line no-await-in-loop
+            _nonce = await this._getNextNonce(from, nonceState);
+            req.params[0].nonce = _nonce;
+          }
+          this._markNonceUsed(from, _nonce, nonceState);
         }
-        this._markNonceUsed(from, _nonce, nonceState);
       }
     }
   }
 
-  async _prepareTxCommonInfo(requests = this.requests) {
+  async _prepareTxCommonInfo(requests = this.requests, signingDecisions = null) {
     let epochHeightPromise;
     let gasPricePromise;
     let maxPriorityFeePromise;
@@ -262,7 +292,11 @@ class BatchRequester {
 
       if (req.method === SEND_TX_METHOD && req.params[0]) {
         const tx = req.params[0];
-        if (tx.from && this.conflux.wallet.has(tx.from)) {
+        const decision = signingDecisions && signingDecisions.get(req);
+        const shouldLocalSign = decision
+          ? decision.shouldLocalSign
+          : Boolean(tx.from && this.conflux.wallet.has(tx.from));
+        if (shouldLocalSign) {
           hasLocalSign = true;
         }
         assertTxAddressNetwork(tx, this.conflux.networkId);
