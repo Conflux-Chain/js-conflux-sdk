@@ -107,33 +107,64 @@ class AdvancedRPCUtilities {
         getMaxPriorityFeePerGas: () => this.conflux.cfx.maxPriorityFeePerGas(),
         getBaseFeePerGas: getBaseFee,
       });
-      return feeDraft.maxFeePerGas;
+      return feeDraft;
     };
-    const resolveGasPrice = async () => {
+    const resolveFees = async () => {
       if (isDefined(options.maxFeePerGas)) {
-        return options.maxFeePerGas;
+        return {
+          price: options.maxFeePerGas,
+          patch: {
+            type: CONST.TRANSACTION_TYPE_EIP1559,
+            maxFeePerGas: options.maxFeePerGas,
+            ...(isDefined(options.maxPriorityFeePerGas) ? { maxPriorityFeePerGas: options.maxPriorityFeePerGas } : {}),
+          },
+        };
       }
       if (normalizedType === CONST.TRANSACTION_TYPE_EIP1559 || isDefined(options.maxPriorityFeePerGas)) {
-        return resolveEip1559FeeCap(getBaseFeePerGas);
+        const feeDraft = await resolveEip1559FeeCap(getBaseFeePerGas);
+        return {
+          price: feeDraft.maxFeePerGas,
+          patch: {
+            type: CONST.TRANSACTION_TYPE_EIP1559,
+            maxFeePerGas: feeDraft.maxFeePerGas,
+            maxPriorityFeePerGas: feeDraft.maxPriorityFeePerGas,
+          },
+        };
       }
       if (isDefined(options.gasPrice)) {
-        return options.gasPrice;
+        return {
+          price: options.gasPrice,
+          patch: { gasPrice: options.gasPrice },
+        };
       }
       if (!isDefined(normalizedType)) {
         const detectedBaseFee = await getBaseFeePerGas();
         if (isDefined(detectedBaseFee)) {
-          return resolveEip1559FeeCap(() => Promise.resolve(detectedBaseFee));
+          const feeDraft = await resolveEip1559FeeCap(() => Promise.resolve(detectedBaseFee));
+          return {
+            price: feeDraft.maxFeePerGas,
+            patch: {
+              type: CONST.TRANSACTION_TYPE_EIP1559,
+              maxFeePerGas: feeDraft.maxFeePerGas,
+              maxPriorityFeePerGas: feeDraft.maxPriorityFeePerGas,
+            },
+          };
         }
       }
-      return resolveLegacyGasPrice();
+      const legacyPrice = await resolveLegacyGasPrice();
+      return {
+        price: legacyPrice,
+        patch: { gasPrice: legacyPrice },
+      };
     };
 
-    const [estimateResult, rawGasPrice, balance] = await Promise.all([
-      this.conflux.cfx.estimateGasAndCollateral(txOptions, epochNumber),
-      resolveGasPrice(),
+    const [feeResult, balance] = await Promise.all([
+      resolveFees(),
       this.conflux.cfx.getBalance(options.from, epochNumber),
     ]);
-    const gasPrice = format.bigInt(rawGasPrice);
+    const estimateTx = { ...txOptions, ...feeResult.patch };
+    const estimateResult = await this.conflux.cfx.estimateGasAndCollateral(estimateTx, epochNumber);
+    const gasPrice = format.bigInt(feeResult.price);
     const txValue = format.bigInt(options.value || ZERO);
     const gasFee = JSBI.multiply(gasPrice, estimateResult.gasLimit);
     const storageFee = JSBI.multiply(estimateResult.storageCollateralized, STORAGE_PRICE_PER_BYTE);
@@ -142,8 +173,8 @@ class AdvancedRPCUtilities {
       estimateResult.willPayCollateral = true;
       estimateResult.willPayTxFee = true;
       const totalFee = JSBI.add(gasFee, storageFee);
-      estimateResult.isBalanceEnough = JSBI.greaterThan(balance, totalFee);
-      estimateResult.isBalanceEnoughForValueAndFee = JSBI.greaterThan(balance, JSBI.add(totalFee, txValue));
+      estimateResult.isBalanceEnough = JSBI.greaterThanOrEqual(balance, totalFee);
+      estimateResult.isBalanceEnoughForValueAndFee = JSBI.greaterThanOrEqual(balance, JSBI.add(totalFee, txValue));
     } else {
       const checkResult = await this.conflux.cfx.checkBalanceAgainstTransaction(
         options.from,
@@ -157,7 +188,7 @@ class AdvancedRPCUtilities {
       let totalValue = txValue;
       totalValue = JSBI.add(totalValue, checkResult.willPayTxFee ? gasFee : ZERO);
       totalValue = JSBI.add(totalValue, checkResult.willPayCollateral ? storageFee : ZERO);
-      estimateResult.isBalanceEnoughForValueAndFee = JSBI.greaterThan(balance, totalValue);
+      estimateResult.isBalanceEnoughForValueAndFee = JSBI.greaterThanOrEqual(balance, totalValue);
     }
     return estimateResult;
   }

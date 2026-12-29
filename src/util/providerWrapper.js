@@ -1,5 +1,5 @@
 const Transaction = require('../Transaction');
-const { MIN_GAS_PRICE, TRANSACTION_TYPE_EIP1559, EPOCH_NUMBER } = require('../CONST');
+const { MIN_GAS_PRICE, TRANSACTION_TYPE_EIP2930, TRANSACTION_TYPE_EIP1559, EPOCH_NUMBER } = require('../CONST');
 const cfxFormat = require('../rpc/types/formatter');
 const {
   isDefined,
@@ -107,7 +107,7 @@ async function useEthereumPrepareTx(txInfo, callRPC) {
         params: ['latest', false],
       }),
     }),
-    !txInfo.nonce
+    !isDefined(txInfo.nonce)
       ? callRPC({ method: 'eth_getTransactionCount', params: [txInfo.from] }).then(nonce => { txInfo.nonce = nonce; })
       : Promise.resolve(),
   ]);
@@ -149,7 +149,7 @@ function wrapEthereum(provider) {
       || ('networkId' in txInfo && txInfo.networkId !== undefined)
       || hasConfluxPrefix(txInfo);
     const rawType = isDefined(txInfo.type) ? format.uInt(txInfo.type) : undefined;
-    const isDynamicOrTypedEth = (rawType !== undefined && rawType >= TRANSACTION_TYPE_EIP1559)
+    const isDynamicOrTypedEth = (rawType !== undefined && rawType >= TRANSACTION_TYPE_EIP2930)
       || isDefined(txInfo.maxFeePerGas)
       || isDefined(txInfo.maxPriorityFeePerGas);
     if (!hasConfluxFields && isDynamicOrTypedEth) {
@@ -174,7 +174,7 @@ function wrapEthereum(provider) {
 async function useConfluxPrepareTx(txInfo, callRPC) {
   prepareAndValidateFees(txInfo);
   let resolvedNetworkId = txInfo.networkId;
-  if (!txInfo.chainId || (!isDefined(resolvedNetworkId) && hasConfluxPrefix(txInfo))) {
+  if (!txInfo.chainId || isDefined(txInfo.networkId) || hasConfluxPrefix(txInfo)) {
     const status = await callRPC('cfx_getStatus');
     if (!txInfo.chainId) {
       txInfo.chainId = status.chainId;
@@ -193,7 +193,16 @@ async function useConfluxPrepareTx(txInfo, callRPC) {
     if (Number.isNaN(chainId)) {
       throw new Error('Invalid chainId');
     }
-    const formattedForEstimate = cfxFormat.callTxAdvance(effectiveNetworkId)(txInfo);
+    const estimateInput = { ...txInfo };
+    const accessEntries = Array.isArray(estimateInput.accessList)
+      ? estimateInput.accessList
+      : (estimateInput.accessList && estimateInput.accessList.entries);
+    if (Array.isArray(accessEntries)) {
+      estimateInput.accessList = accessEntries.map(entry => (
+        Array.isArray(entry) ? { address: entry[0], storageKeys: entry[1] } : entry
+      ));
+    }
+    const formattedForEstimate = cfxFormat.callTxAdvance(effectiveNetworkId)(estimateInput);
     const { gasLimit, storageCollateralized } = await callRPC('cfx_estimateGasAndCollateral', formattedForEstimate);
     if (!txInfo.gas) {
       txInfo.gas = gasLimit;
@@ -211,7 +220,7 @@ async function useConfluxPrepareTx(txInfo, callRPC) {
       getMaxPriorityFeePerGas: () => callRPC('cfx_maxPriorityFeePerGas'),
       getLatestBlock: () => callRPC('cfx_getBlockByEpochNumber', EPOCH_NUMBER.LATEST_STATE, false),
     }),
-    !txInfo.nonce
+    !isDefined(txInfo.nonce)
       ? callRPC('cfx_getNextNonce', txInfo.from).then(nonce => { txInfo.nonce = nonce; })
       : Promise.resolve(),
   ]);
