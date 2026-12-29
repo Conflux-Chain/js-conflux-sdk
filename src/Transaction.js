@@ -275,7 +275,6 @@ class Transaction {
     }
     // the same network as the `from` address below
     const expectedNetworkId = networkId || this._networkId || this.chainId;
-    assertTxAddressNetwork(this, expectedNetworkId);
     const privateKeyBuffer = format.hexBuffer(privateKey);
     const { r, s, v } = ecdsaSign(keccak256(this.encode(false, expectedNetworkId)), privateKeyBuffer);
     this.r = format.hex(r);
@@ -360,14 +359,13 @@ class Transaction {
    * Encode rlp.
    *
    * @param {boolean} [includeSignature=false] - Whether or not to include the signature.
-   * @param {number} [networkId] - Optional network id to validate addresses against (defaults to `this.chainId`).
+   * @param {number} [networkId] - Optional network id to validate addresses against.
    * @return {Buffer}
    */
   encode(includeSignature, networkId) {
-    let expectedNetworkId = networkId;
-    if (expectedNetworkId === undefined || expectedNetworkId === null) {
-      expectedNetworkId = this._networkId !== undefined && this._networkId !== null ? this._networkId : this.chainId;
-    }
+    const expectedNetworkId = networkId !== undefined && networkId !== null
+      ? networkId
+      : this._networkId;
     if (expectedNetworkId !== undefined && expectedNetworkId !== null) {
       assertTxAddressNetwork(this, expectedNetworkId);
     }

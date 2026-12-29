@@ -177,6 +177,32 @@ function assertTxAddressNetwork(tx, networkId) {
   });
 }
 
+function normalizeChainId(value) {
+  if (typeof value === 'bigint') {
+    if (value < BigInt(0)) {
+      throw new Error(`Invalid chainId: ${value}`);
+    }
+    return value;
+  }
+  if (typeof value === 'number') {
+    if (!Number.isInteger(value) || value < 0) {
+      throw new Error(`Invalid chainId: ${value}`);
+    }
+    return BigInt(value);
+  }
+  if (Buffer.isBuffer(value) || value instanceof Uint8Array) {
+    const hex = Buffer.from(value).toString('hex');
+    return hex.length === 0 ? BigInt(0) : BigInt(`0x${hex}`);
+  }
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (/^(0x[0-9a-fA-F]+|\d+)$/.test(trimmed)) {
+      return BigInt(trimmed);
+    }
+  }
+  throw new Error(`Invalid chainId: ${value}`);
+}
+
 function assertTxChainId(tx, expectedChainId) {
   if (
     tx
@@ -184,9 +210,12 @@ function assertTxChainId(tx, expectedChainId) {
     && tx.chainId !== null
     && expectedChainId !== undefined
     && expectedChainId !== null
-    && Number(tx.chainId) !== Number(expectedChainId)
   ) {
-    throw new Error(`transaction chainId (${tx.chainId}) does not match expected chainId (${expectedChainId})`);
+    const actual = normalizeChainId(tx.chainId);
+    const expected = normalizeChainId(expectedChainId);
+    if (actual !== expected) {
+      throw new Error(`transaction chainId (${actual}) does not match expected chainId (${expected})`);
+    }
   }
 }
 

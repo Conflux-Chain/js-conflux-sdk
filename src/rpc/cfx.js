@@ -484,15 +484,15 @@ class CFX extends RPCMethodFactory {
       options.nonce = await this.conflux.advanced.getNextUsableNonce(options.from);
     }
 
-    if (options.chainId === undefined) {
+    if (!isDefined(options.chainId)) {
       options.chainId = this.conflux._expectedChainId();
     }
 
-    if (options.chainId === undefined) {
+    if (!isDefined(options.chainId)) {
       options.chainId = this.conflux.networkId;
     }
 
-    if (options.chainId === undefined) {
+    if (!isDefined(options.chainId)) {
       const status = await this.getStatus();
       if (status && status.chainId !== undefined && status.chainId !== null) {
         this.conflux.chainId = status.chainId;

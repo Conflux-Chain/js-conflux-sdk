@@ -1,6 +1,11 @@
 const Transaction = require('../Transaction');
-const { MIN_GAS_PRICE } = require('../CONST');
-const { isDefined } = require('../rpc/txFee');
+const { MIN_GAS_PRICE, TRANSACTION_TYPE_EIP1559 } = require('../CONST');
+const {
+  isDefined,
+  normalizeTxType,
+  validateFeeFields,
+  populateEip1559Fees,
+} = require('../rpc/txFee');
 const sign = require('./sign');
 const format = require('./format');
 
@@ -41,7 +46,7 @@ function normalizeNullFees(txInfo) {
 
 function isEip1559Tx(txInfo) {
   return (
-    (isDefined(txInfo.type) && Number(txInfo.type) === 2)
+    txInfo.type === TRANSACTION_TYPE_EIP1559
     || isDefined(txInfo.maxFeePerGas)
     || isDefined(txInfo.maxPriorityFeePerGas)
   );
@@ -49,10 +54,21 @@ function isEip1559Tx(txInfo) {
 
 async function useEthereumPrepareTx(txInfo, callRPC) {
   normalizeNullFees(txInfo);
+  normalizeTxType(txInfo);
+  validateFeeFields(txInfo);
   if (!txInfo.chainId) {
     txInfo.chainId = await callRPC({ method: 'eth_chainId' });
   }
-  if (!txInfo.gasPrice && !isEip1559Tx(txInfo)) {
+  if (isEip1559Tx(txInfo)) {
+    txInfo.type = TRANSACTION_TYPE_EIP1559;
+    await populateEip1559Fees(txInfo, {
+      getMaxPriorityFeePerGas: () => callRPC({ method: 'eth_maxPriorityFeePerGas', params: [] }),
+      getBaseFeePerGas: async () => {
+        const block = await callRPC({ method: 'eth_getBlockByNumber', params: ['latest', false] });
+        return block && block.baseFeePerGas;
+      },
+    });
+  } else if (!txInfo.gasPrice) {
     txInfo.gasPrice = MIN_GAS_PRICE;
   }
   if (!txInfo.nonce) {
@@ -91,6 +107,8 @@ function wrapEthereum(provider) {
 
 async function useConfluxPrepareTx(txInfo, callRPC) {
   normalizeNullFees(txInfo);
+  normalizeTxType(txInfo);
+  validateFeeFields(txInfo);
   if (!txInfo.chainId) {
     const { chainId } = await callRPC('cfx_getStatus');
     txInfo.chainId = chainId;
@@ -109,7 +127,19 @@ async function useConfluxPrepareTx(txInfo, callRPC) {
       txInfo.storageLimit = storageCollateralized;
     }
   }
-  if (!txInfo.gasPrice && !isEip1559Tx(txInfo)) {
+  normalizeNullFees(txInfo);
+  normalizeTxType(txInfo);
+  validateFeeFields(txInfo);
+  if (isEip1559Tx(txInfo)) {
+    txInfo.type = TRANSACTION_TYPE_EIP1559;
+    await populateEip1559Fees(txInfo, {
+      getMaxPriorityFeePerGas: () => callRPC('cfx_maxPriorityFeePerGas'),
+      getBaseFeePerGas: async () => {
+        const block = await callRPC('cfx_getBlockByEpochNumber', 'latest_state', false);
+        return block && block.baseFeePerGas;
+      },
+    });
+  } else if (!txInfo.gasPrice) {
     txInfo.gasPrice = MIN_GAS_PRICE;
   }
   if (!txInfo.nonce) {

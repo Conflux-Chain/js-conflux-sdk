@@ -15,11 +15,18 @@ const SEND_TX_METHOD = 'cfx_sendTransaction';
 const SEND_RAW_TX_METHOD = 'cfx_sendRawTransaction';
 const BASE_FEE_FETCH_CONCURRENCY = 8;
 
+function cloneBinary(value) {
+  if (Buffer.isBuffer(value) || value instanceof Uint8Array) {
+    return format.hex(value);
+  }
+  return value;
+}
+
 function cloneStorageKeys(keys) {
   if (!Array.isArray(keys)) {
     return keys;
   }
-  return keys.map(key => (Buffer.isBuffer(key) || key instanceof Uint8Array ? format.hex(key) : key));
+  return keys.map(cloneBinary);
 }
 
 class BatchRequester {
@@ -66,17 +73,24 @@ class BatchRequester {
       if (Buffer.isBuffer(txOption.data) || txOption.data instanceof Uint8Array) {
         cloned.data = format.hex(txOption.data);
       }
+      if (Buffer.isBuffer(txOption.from) || txOption.from instanceof Uint8Array) {
+        cloned.from = format.hex(txOption.from);
+      }
+      if (Buffer.isBuffer(txOption.to) || txOption.to instanceof Uint8Array) {
+        cloned.to = format.hex(txOption.to);
+      }
       if (Array.isArray(txOption.accessList)) {
         cloned.accessList = txOption.accessList.map(entry => {
           if (entry instanceof AccessListEntry) {
             return new AccessListEntry(entry.address, cloneStorageKeys(entry.storageKeys), entry.networkId);
           }
           if (Array.isArray(entry)) {
-            return [entry[0], cloneStorageKeys(entry[1])];
+            return [cloneBinary(entry[0]), cloneStorageKeys(entry[1])];
           }
           if (entry && typeof entry === 'object') {
             return {
               ...entry,
+              ...(entry.address !== undefined ? { address: cloneBinary(entry.address) } : {}),
               ...(Array.isArray(entry.storageKeys) ? { storageKeys: cloneStorageKeys(entry.storageKeys) } : {}),
             };
           }
