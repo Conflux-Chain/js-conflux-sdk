@@ -1,7 +1,15 @@
 const Transaction = require('../Transaction');
-const { MIN_GAS_PRICE } = require('../CONST');
+const { MIN_GAS_PRICE, TRANSACTION_TYPE_EIP1559 } = require('../CONST');
+const {
+  isDefined,
+  cloneTxOption,
+  normalizeTxType,
+  validateFeeFields,
+  populateEip1559Fees,
+} = require('../rpc/txFee');
 const sign = require('./sign');
 const format = require('./format');
+const { hasNetworkPrefix } = require('./address');
 
 function parseSignature(sig) {
   return {
@@ -26,26 +34,81 @@ async function signWithMetaMask(txInfo) {
   return tx.serialize();
 }
 
+function normalizeNullFees(txInfo) {
+  if (txInfo.gasPrice === null) {
+    delete txInfo.gasPrice;
+  }
+  if (txInfo.maxFeePerGas === null) {
+    delete txInfo.maxFeePerGas;
+  }
+  if (txInfo.maxPriorityFeePerGas === null) {
+    delete txInfo.maxPriorityFeePerGas;
+  }
+}
+
+function isEip1559Tx(txInfo) {
+  return (
+    txInfo.type === TRANSACTION_TYPE_EIP1559
+    || isDefined(txInfo.maxFeePerGas)
+    || isDefined(txInfo.maxPriorityFeePerGas)
+  );
+}
+
+function prepareAndValidateFees(txInfo) {
+  normalizeNullFees(txInfo);
+  normalizeTxType(txInfo);
+  validateFeeFields(txInfo);
+}
+
 async function useEthereumPrepareTx(txInfo, callRPC) {
   if (!txInfo.chainId) {
     txInfo.chainId = await callRPC({ method: 'eth_chainId' });
   }
-  if (!txInfo.gasPrice) {
+  if (!isDefined(txInfo.epochHeight)) {
+    txInfo.epochHeight = await callRPC({ method: 'eth_blockNumber', params: [] });
+  }
+  if (isEip1559Tx(txInfo)) {
+    txInfo.type = TRANSACTION_TYPE_EIP1559;
+    await populateEip1559Fees(txInfo, {
+      getMaxPriorityFeePerGas: () => callRPC({ method: 'eth_maxPriorityFeePerGas', params: [] }),
+      getBaseFeePerGas: async () => {
+        const block = await callRPC({
+          method: 'eth_getBlockByNumber',
+          params: [format.epochNumber(txInfo.epochHeight), false],
+        });
+        return block && block.baseFeePerGas;
+      },
+    });
+  } else if (!isDefined(txInfo.gasPrice)) {
     txInfo.gasPrice = MIN_GAS_PRICE;
   }
   if (!txInfo.nonce) {
     txInfo.nonce = await callRPC({ method: 'eth_getTransactionCount', params: [txInfo.from] });
   }
-  if (!txInfo.epochHeight) {
-    txInfo.epochHeight = await callRPC({ method: 'eth_blockNumber', params: [] });
+}
+
+function hasConfluxPrefix(txInfo) {
+  const addresses = [txInfo.from, txInfo.to];
+  if (Array.isArray(txInfo.accessList)) {
+    for (const entry of txInfo.accessList) {
+      if (Array.isArray(entry)) {
+        addresses.push(entry[0]);
+      } else if (entry && typeof entry === 'object') {
+        if (isDefined(entry.networkId)) {
+          return true;
+        }
+        addresses.push(entry.address);
+      }
+    }
   }
+  return addresses.some(addr => isDefined(addr) && hasNetworkPrefix(String(addr)));
 }
 
 function wrapEthereum(provider) {
   if (typeof ethereum === 'undefined') {
     throw new Error('MetaMask is not installed!');
   }
-  const originRequest = provider.request;
+  const originRequest = provider.request.bind(provider);
 
   async function request(payload) {
     const { method, params } = payload;
@@ -53,11 +116,24 @@ function wrapEthereum(provider) {
       return originRequest(payload);
     }
     const txInfo = params[0];
-    if (!txInfo.gas || !txInfo.storageLimit) {
+    const hasConfluxFields = ('storageLimit' in txInfo && txInfo.storageLimit !== undefined)
+      || ('epochHeight' in txInfo && txInfo.epochHeight !== undefined)
+      || ('networkId' in txInfo && txInfo.networkId !== undefined)
+      || hasConfluxPrefix(txInfo);
+    const rawType = isDefined(txInfo.type) ? format.uInt(txInfo.type) : undefined;
+    const isDynamicOrTypedEth = (rawType !== undefined && rawType >= TRANSACTION_TYPE_EIP1559)
+      || isDefined(txInfo.maxFeePerGas)
+      || isDefined(txInfo.maxPriorityFeePerGas);
+    if (!hasConfluxFields && isDynamicOrTypedEth) {
+      return originRequest(payload);
+    }
+    const preparedTx = cloneTxOption(txInfo);
+    prepareAndValidateFees(preparedTx);
+    if (!preparedTx.gas || !isDefined(preparedTx.storageLimit)) {
       throw new Error("'gas' and 'storageLimit' field is needed");
     }
-    await useEthereumPrepareTx(txInfo, originRequest);
-    const rawTx = await signWithMetaMask(txInfo);
+    await useEthereumPrepareTx(preparedTx, originRequest);
+    const rawTx = await signWithMetaMask(preparedTx);
     return originRequest({
       method: 'eth_sendRawTransaction',
       params: [rawTx],
@@ -68,6 +144,7 @@ function wrapEthereum(provider) {
 }
 
 async function useConfluxPrepareTx(txInfo, callRPC) {
+  prepareAndValidateFees(txInfo);
   if (!txInfo.chainId) {
     const { chainId } = await callRPC('cfx_getStatus');
     txInfo.chainId = chainId;
@@ -86,14 +163,24 @@ async function useConfluxPrepareTx(txInfo, callRPC) {
       txInfo.storageLimit = storageCollateralized;
     }
   }
-  if (!txInfo.gasPrice) {
+  if (!isDefined(txInfo.epochHeight)) {
+    txInfo.epochHeight = await callRPC('cfx_epochNumber');
+  }
+  prepareAndValidateFees(txInfo);
+  if (isEip1559Tx(txInfo)) {
+    txInfo.type = TRANSACTION_TYPE_EIP1559;
+    await populateEip1559Fees(txInfo, {
+      getMaxPriorityFeePerGas: () => callRPC('cfx_maxPriorityFeePerGas'),
+      getBaseFeePerGas: async () => {
+        const block = await callRPC('cfx_getBlockByEpochNumber', format.epochNumber(txInfo.epochHeight), false);
+        return block && block.baseFeePerGas;
+      },
+    });
+  } else if (!isDefined(txInfo.gasPrice)) {
     txInfo.gasPrice = MIN_GAS_PRICE;
   }
   if (!txInfo.nonce) {
     txInfo.nonce = await callRPC('cfx_getNextNonce', txInfo.from);
-  }
-  if (!txInfo.epochHeight) {
-    txInfo.epochHeight = await callRPC('cfx_epochNumber');
   }
   return txInfo;
 }
@@ -108,7 +195,7 @@ function wrapConflux(provider) {
     if (method !== 'cfx_sendTransaction') {
       return originRequest(method, ...params);
     }
-    let txInfo = params[0];
+    let txInfo = cloneTxOption(params[0]);
     txInfo = await useConfluxPrepareTx(txInfo, originRequest);
     const rawTx = await signWithMetaMask(txInfo);
     return originRequest('cfx_sendRawTransaction', rawTx);
