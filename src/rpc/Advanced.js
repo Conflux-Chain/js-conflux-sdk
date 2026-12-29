@@ -7,6 +7,7 @@ const {
   normalizeEip1559GasPrice,
   validateFeeFields,
   populateEip1559Fees,
+  isUnsupportedRpcMethodError,
 } = require('./txFee');
 
 const ZERO = JSBI.BigInt(0);
@@ -133,9 +134,15 @@ class AdvancedRPCUtilities {
         };
       }
       if (!isDefined(normalizedType)) {
-        const detectedBaseFee = await getBaseFeePerGas();
-        if (isDefined(detectedBaseFee)) {
-          return resolveEip1559FeeCap(() => Promise.resolve(detectedBaseFee));
+        try {
+          const detectedBaseFee = await getBaseFeePerGas();
+          if (isDefined(detectedBaseFee)) {
+            return await resolveEip1559FeeCap(() => Promise.resolve(detectedBaseFee));
+          }
+        } catch (err) {
+          if (!isUnsupportedRpcMethodError(err)) {
+            throw err;
+          }
         }
       }
       const legacyPrice = await resolveLegacyGasPrice();

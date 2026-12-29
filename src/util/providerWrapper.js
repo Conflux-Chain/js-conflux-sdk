@@ -8,6 +8,7 @@ const {
   normalizeEip1559GasPrice,
   validateFeeFields,
   populateEip1559Fees,
+  isUnsupportedRpcMethodError,
 } = require('../rpc/txFee');
 const sign = require('./sign');
 const format = require('./format');
@@ -63,17 +64,6 @@ function prepareAndValidateFees(txInfo) {
   validateFeeFields(txInfo);
 }
 
-function isUnsupportedFeeDiscoveryError(err) {
-  if (!err) {
-    return false;
-  }
-  if (err.code === -32601 || err.code === '-32601' || err.code === 4200) {
-    return true;
-  }
-  const message = String(err.message || '');
-  return /method not found|not supported|unsupported|does not exist/i.test(message);
-}
-
 async function populateTxFees(txInfo, { getMaxPriorityFeePerGas, getLatestBlock }) {
   let cachedBaseFee;
   let hasFetchedBaseFee = false;
@@ -94,11 +84,11 @@ async function populateTxFees(txInfo, { getMaxPriorityFeePerGas, getLatestBlock 
     return;
   }
   if (!isDefined(txInfo.type) && !isDefined(txInfo.gasPrice)) {
-    const detectedBaseFee = await getBaseFeePerGas();
-    if (isDefined(detectedBaseFee)) {
-      const draft = cloneTxOption(txInfo);
-      draft.type = TRANSACTION_TYPE_EIP1559;
-      try {
+    try {
+      const detectedBaseFee = await getBaseFeePerGas();
+      if (isDefined(detectedBaseFee)) {
+        const draft = cloneTxOption(txInfo);
+        draft.type = TRANSACTION_TYPE_EIP1559;
         await populateEip1559Fees(draft, {
           getMaxPriorityFeePerGas,
           getBaseFeePerGas,
@@ -107,10 +97,10 @@ async function populateTxFees(txInfo, { getMaxPriorityFeePerGas, getLatestBlock 
         txInfo.maxFeePerGas = draft.maxFeePerGas;
         txInfo.maxPriorityFeePerGas = draft.maxPriorityFeePerGas;
         return;
-      } catch (err) {
-        if (!isUnsupportedFeeDiscoveryError(err)) {
-          throw err;
-        }
+      }
+    } catch (err) {
+      if (!isUnsupportedRpcMethodError(err)) {
+        throw err;
       }
     }
   }
@@ -216,28 +206,20 @@ function wrapEthereum(provider, options = {}) {
   provider.request = request.bind(provider);
 }
 
-async function useConfluxPrepareTx(txInfo, callRPC) {
+async function useConfluxPrepareTx(txInfo, callRPC, trustedNetworkId) {
   prepareAndValidateFees(txInfo);
   const needsEstimate = !txInfo.gas || !isDefined(txInfo.storageLimit);
-  let resolvedNetworkId = txInfo.networkId;
-  const needsStatus = !txInfo.chainId || isDefined(txInfo.networkId) || hasConfluxPrefix(txInfo) || needsEstimate;
+  let nodeStatus;
 
   await Promise.all([
-    needsStatus
-      ? callRPC('cfx_getStatus').then(status => {
-        if (!txInfo.chainId) {
-          txInfo.chainId = status.chainId;
-        } else if (isDefined(status.chainId) && format.uInt(txInfo.chainId) !== format.uInt(status.chainId)) {
-          throw new Error(`transaction chainId (${txInfo.chainId}) does not match node chainId (${status.chainId})`);
-        }
-        if (isDefined(status.networkId)) {
-          if (isDefined(txInfo.networkId) && Number(txInfo.networkId) !== Number(status.networkId)) {
-            throw new Error(`transaction networkId (${txInfo.networkId}) does not match node networkId (${status.networkId})`);
-          }
-          resolvedNetworkId = status.networkId;
-        }
-      })
-      : Promise.resolve(),
+    callRPC('cfx_getStatus').then(status => {
+      nodeStatus = status;
+      if (!isDefined(txInfo.chainId)) {
+        txInfo.chainId = status && status.chainId;
+      } else if (status && isDefined(status.chainId) && format.uInt(txInfo.chainId) !== format.uInt(status.chainId)) {
+        throw new Error(`transaction chainId (${txInfo.chainId}) does not match node chainId (${status.chainId})`);
+      }
+    }),
     !isDefined(txInfo.epochHeight)
       ? callRPC('cfx_epochNumber').then(epochHeight => { txInfo.epochHeight = epochHeight; })
       : Promise.resolve(),
@@ -250,7 +232,19 @@ async function useConfluxPrepareTx(txInfo, callRPC) {
       : Promise.resolve(),
   ]);
 
-  const effectiveNetworkId = isDefined(resolvedNetworkId) ? Number(resolvedNetworkId) : format.uInt(txInfo.chainId);
+  let effectiveNetworkId;
+  if (isDefined(trustedNetworkId)) {
+    effectiveNetworkId = format.uInt(trustedNetworkId);
+  } else if (nodeStatus && isDefined(nodeStatus.networkId)) {
+    effectiveNetworkId = format.uInt(nodeStatus.networkId);
+  } else if (nodeStatus && isDefined(nodeStatus.chainId)) {
+    effectiveNetworkId = format.uInt(nodeStatus.chainId);
+  } else {
+    effectiveNetworkId = format.uInt(txInfo.chainId);
+  }
+  if (isDefined(txInfo.networkId) && format.uInt(txInfo.networkId) !== effectiveNetworkId) {
+    throw new Error(`transaction networkId (${txInfo.networkId}) does not match node networkId (${effectiveNetworkId})`);
+  }
   assertTxAddressNetwork(txInfo, effectiveNetworkId);
   if (needsEstimate) {
     const chainId = Number(txInfo.chainId);
@@ -281,10 +275,13 @@ async function useConfluxPrepareTx(txInfo, callRPC) {
   return txInfo;
 }
 
-function wrapConflux(provider) {
+function wrapConflux(provider, options = {}) {
   if (typeof ethereum === 'undefined') {
     throw new Error('MetaMask is not installed!');
   }
+  const trustedNetworkId = options && isDefined(options.networkId)
+    ? format.uInt(options.networkId)
+    : undefined;
   const originRequest = provider.call.bind(provider);
 
   async function request(method, ...params) {
@@ -292,7 +289,7 @@ function wrapConflux(provider) {
       return originRequest(method, ...params);
     }
     let txInfo = cloneTxOption(params[0]);
-    txInfo = await useConfluxPrepareTx(txInfo, originRequest);
+    txInfo = await useConfluxPrepareTx(txInfo, originRequest, trustedNetworkId);
     const rawTx = await signWithMetaMask(txInfo);
     return originRequest('cfx_sendRawTransaction', rawTx);
   }

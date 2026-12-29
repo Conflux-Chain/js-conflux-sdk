@@ -157,6 +157,20 @@ async function populateEip1559Fees(tx, { getMaxPriorityFeePerGas, getBaseFeePerG
   tx.maxFeePerGas = maxFeePerGas;
 }
 
+function isUnsupportedRpcMethodError(err) {
+  if (!err) {
+    return false;
+  }
+  if (err.code === -32601 || err.code === '-32601' || err.code === 4200 || err.code === '4200') {
+    return true;
+  }
+  if (isDefined(err.code)) {
+    return false;
+  }
+  const message = String(err.message || '');
+  return /method\s+(?:not\s+found|not\s+supported|unsupported|does\s+not\s+exist)|the\s+method\s+.+\s+does\s+not\s+exist|unsupported\s+method/i.test(message);
+}
+
 module.exports = {
   isDefined,
   cloneTxOption,
@@ -164,4 +178,5 @@ module.exports = {
   normalizeEip1559GasPrice,
   validateFeeFields,
   populateEip1559Fees,
+  isUnsupportedRpcMethodError,
 };

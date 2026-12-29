@@ -141,6 +141,18 @@ describe('Advanced.estimateGasAndCollateralAdvance and providerWrapper', () => {
       expect(res).toBe('0xhash');
       expect(seenEstimateArg.gas).toBeUndefined();
       expect(seenEstimateArg.storageLimit).toBeUndefined();
+
+      // Fully populated hex tx with wrong chainId still checks cfx_getStatus and rejects
+      await expect(mockProvider.call('cfx_sendTransaction', {
+        from: HEX_USER,
+        to: HEX_USER,
+        chainId: 1029,
+        gas: '0x5208',
+        storageLimit: '0x0',
+        epochHeight: '0x10',
+        nonce: '0x0',
+        gasPrice: '0x1',
+      })).rejects.toThrow(/does not match node chainId/);
     } finally {
       if (prevEthereum === undefined) {
         delete global.ethereum;
