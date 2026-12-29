@@ -62,14 +62,26 @@ async function useEthereumPrepareTx(txInfo, callRPC) {
   if (!txInfo.chainId) {
     txInfo.chainId = await callRPC({ method: 'eth_chainId' });
   }
-  if (!txInfo.gasPrice) {
+  if (!txInfo.epochHeight) {
+    txInfo.epochHeight = await callRPC({ method: 'eth_blockNumber', params: [] });
+  }
+  if (isEip1559Tx(txInfo)) {
+    txInfo.type = TRANSACTION_TYPE_EIP1559;
+    await populateEip1559Fees(txInfo, {
+      getMaxPriorityFeePerGas: () => callRPC({ method: 'eth_maxPriorityFeePerGas', params: [] }),
+      getBaseFeePerGas: async () => {
+        const block = await callRPC({
+          method: 'eth_getBlockByNumber',
+          params: [format.epochNumber(txInfo.epochHeight), false],
+        });
+        return block && block.baseFeePerGas;
+      },
+    });
+  } else if (!txInfo.gasPrice) {
     txInfo.gasPrice = MIN_GAS_PRICE;
   }
   if (!txInfo.nonce) {
     txInfo.nonce = await callRPC({ method: 'eth_getTransactionCount', params: [txInfo.from] });
-  }
-  if (!txInfo.epochHeight) {
-    txInfo.epochHeight = await callRPC({ method: 'eth_blockNumber', params: [] });
   }
 }
 
@@ -87,7 +99,7 @@ function wrapEthereum(provider) {
     const txInfo = params[0];
     const routingTx = { ...txInfo };
     prepareAndValidateFees(routingTx);
-    if (isEip1559Tx(routingTx)) {
+    if (isEip1559Tx(routingTx) && !isDefined(txInfo.storageLimit)) {
       return originRequest(payload);
     }
     prepareAndValidateFees(txInfo);

@@ -69,14 +69,20 @@ class AdvancedRPCUtilities {
     options = this.conflux._formatCallTx(options);
     let rawGasPrice = BigInt(1);
     if (isDefined(options.gasPrice)) rawGasPrice = options.gasPrice;
+    const normalizedType = isDefined(options.type) ? format.uInt(options.type) : undefined;
     if (isDefined(options.maxFeePerGas)) {
       rawGasPrice = options.maxFeePerGas;
-    } else if (isDefined(options.maxPriorityFeePerGas)) {
-      const feeDraft = { maxPriorityFeePerGas: options.maxPriorityFeePerGas };
+    } else if (normalizedType === CONST.TRANSACTION_TYPE_EIP1559 || isDefined(options.maxPriorityFeePerGas)) {
+      const feeDraft = {};
+      if (isDefined(options.maxPriorityFeePerGas)) {
+        feeDraft.maxPriorityFeePerGas = options.maxPriorityFeePerGas;
+      }
       await populateEip1559Fees(feeDraft, {
         getMaxPriorityFeePerGas: () => this.conflux.cfx.maxPriorityFeePerGas(),
         getBaseFeePerGas: async () => {
-          const targetEpoch = isDefined(epochNumber) ? epochNumber : 'latest_state';
+          let targetEpoch = 'latest_state';
+          if (isDefined(options.epochHeight)) targetEpoch = options.epochHeight;
+          if (isDefined(epochNumber)) targetEpoch = epochNumber;
           const block = await this.conflux.cfx.getBlockByEpochNumber(targetEpoch, false);
           return block && block.baseFeePerGas;
         },
