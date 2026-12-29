@@ -60,6 +60,21 @@ function prepareAndValidateFees(txInfo) {
   validateFeeFields(txInfo);
 }
 
+async function populateTxFees(txInfo, { getMaxPriorityFeePerGas, getBlock }) {
+  if (isEip1559Tx(txInfo)) {
+    txInfo.type = TRANSACTION_TYPE_EIP1559;
+    await populateEip1559Fees(txInfo, {
+      getMaxPriorityFeePerGas,
+      getBaseFeePerGas: async () => {
+        const block = await getBlock(format.epochNumber(txInfo.epochHeight));
+        return block && block.baseFeePerGas;
+      },
+    });
+  } else if (!isDefined(txInfo.gasPrice)) {
+    txInfo.gasPrice = MIN_GAS_PRICE;
+  }
+}
+
 async function useEthereumPrepareTx(txInfo, callRPC) {
   if (!txInfo.chainId) {
     txInfo.chainId = await callRPC({ method: 'eth_chainId' });
@@ -67,21 +82,13 @@ async function useEthereumPrepareTx(txInfo, callRPC) {
   if (!isDefined(txInfo.epochHeight)) {
     txInfo.epochHeight = await callRPC({ method: 'eth_blockNumber', params: [] });
   }
-  if (isEip1559Tx(txInfo)) {
-    txInfo.type = TRANSACTION_TYPE_EIP1559;
-    await populateEip1559Fees(txInfo, {
-      getMaxPriorityFeePerGas: () => callRPC({ method: 'eth_maxPriorityFeePerGas', params: [] }),
-      getBaseFeePerGas: async () => {
-        const block = await callRPC({
-          method: 'eth_getBlockByNumber',
-          params: [format.epochNumber(txInfo.epochHeight), false],
-        });
-        return block && block.baseFeePerGas;
-      },
-    });
-  } else if (!isDefined(txInfo.gasPrice)) {
-    txInfo.gasPrice = MIN_GAS_PRICE;
-  }
+  await populateTxFees(txInfo, {
+    getMaxPriorityFeePerGas: () => callRPC({ method: 'eth_maxPriorityFeePerGas', params: [] }),
+    getBlock: blockNumber => callRPC({
+      method: 'eth_getBlockByNumber',
+      params: [blockNumber, false],
+    }),
+  });
   if (!txInfo.nonce) {
     txInfo.nonce = await callRPC({ method: 'eth_getTransactionCount', params: [txInfo.from] });
   }
@@ -167,18 +174,10 @@ async function useConfluxPrepareTx(txInfo, callRPC) {
     txInfo.epochHeight = await callRPC('cfx_epochNumber');
   }
   prepareAndValidateFees(txInfo);
-  if (isEip1559Tx(txInfo)) {
-    txInfo.type = TRANSACTION_TYPE_EIP1559;
-    await populateEip1559Fees(txInfo, {
-      getMaxPriorityFeePerGas: () => callRPC('cfx_maxPriorityFeePerGas'),
-      getBaseFeePerGas: async () => {
-        const block = await callRPC('cfx_getBlockByEpochNumber', format.epochNumber(txInfo.epochHeight), false);
-        return block && block.baseFeePerGas;
-      },
-    });
-  } else if (!isDefined(txInfo.gasPrice)) {
-    txInfo.gasPrice = MIN_GAS_PRICE;
-  }
+  await populateTxFees(txInfo, {
+    getMaxPriorityFeePerGas: () => callRPC('cfx_maxPriorityFeePerGas'),
+    getBlock: epochNumber => callRPC('cfx_getBlockByEpochNumber', epochNumber, false),
+  });
   if (!txInfo.nonce) {
     txInfo.nonce = await callRPC('cfx_getNextNonce', txInfo.from);
   }
