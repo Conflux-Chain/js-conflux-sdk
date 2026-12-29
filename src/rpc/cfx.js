@@ -28,6 +28,7 @@ class CFX extends RPCMethodFactory {
     // add RPC methods
     super.addMethods(this.methods());
     // decorate methods;
+    this._sendRawTransaction = this.sendRawTransaction;
     this.sendRawTransaction = this._decoratePendingTransaction(this.sendRawTransaction);
     this.sendTransaction = (options, ...extra) => this._createPendingSendTransaction(this, options, ...extra);
     this.call = this._addRequestBuilderToCall();
@@ -496,7 +497,11 @@ class CFX extends RPCMethodFactory {
         delete options[field];
       }
     });
-    Object.assign(options, tx);
+    ['from', 'nonce', 'chainId', 'epochHeight', 'type', 'gas', 'storageLimit', 'gasPrice', 'maxFeePerGas', 'maxPriorityFeePerGas'].forEach(field => {
+      if (field in tx) {
+        options[field] = tx[field];
+      }
+    });
     return options;
   }
 
@@ -655,10 +660,7 @@ class CFX extends RPCMethodFactory {
     if (this.conflux.wallet.has(`${txSnapshot.from}`)) {
       const rawTx = await this._populateAndSignTransaction(txSnapshot, ctx);
       this.conflux._assertNetworkContext(ctx, 'sendTransaction');
-      return this.conflux.request({
-        method: 'cfx_sendRawTransaction',
-        params: [format.hex(rawTx)],
-      });
+      return this._sendRawTransaction(rawTx);
     }
 
     // Clients without configured or discovered networkId/chainId pass through without extra getStatus RPC

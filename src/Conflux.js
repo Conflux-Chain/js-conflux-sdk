@@ -274,6 +274,7 @@ class Conflux {
     if (
       this.chainId !== undefined
       && this.chainId !== null
+      && this._discoveredChainIdGen === this._networkRefreshGen
       && this._discoveredChainIdProvider === this.provider
       && this._discoveredChainIdUrl === (this.provider && this.provider.url)
     ) {
@@ -296,10 +297,11 @@ class Conflux {
   /**
    * @private
    */
-  _setDiscoveredChainId(chainId, provider = this.provider, url = provider && provider.url) {
+  _setDiscoveredChainId(chainId, provider = this.provider, url = provider && provider.url, gen = this._networkRefreshGen) {
     this.chainId = normalizeChainId(chainId);
     this._discoveredChainIdProvider = provider;
     this._discoveredChainIdUrl = url;
+    this._discoveredChainIdGen = gen;
   }
 
   /**
@@ -339,7 +341,8 @@ class Conflux {
       return existing;
     }
     if (
-      this._configuredNetworkId === this.networkId
+      this._networkRefreshGen === 0
+      && this._configuredNetworkId === this.networkId
       && (this._configuredNetworkId === CONST.MAINNET_ID || this._configuredNetworkId === CONST.TESTNET_ID)
       && this.provider === this._configuredProvider
       && (this.provider && this.provider.url) === this._configuredProviderUrl
@@ -378,7 +381,7 @@ class Conflux {
         if (!status || status.chainId === undefined || status.chainId === null) {
           throw new Error('Unable to determine chainId from node status');
         }
-        this._setDiscoveredChainId(status.chainId, ctx.provider, ctx.url);
+        this._setDiscoveredChainId(status.chainId, ctx.provider, ctx.url, ctx.gen);
         return this.chainId;
       } finally {
         if (this._chainIdDiscovery === discovery) {
@@ -403,23 +406,28 @@ class Conflux {
     this._pendingNetworkRefreshGen = ctx.gen;
     const refreshPromise = (async () => {
       try {
-        const { networkId, chainId } = await this.getStatus();
+        const status = await this.getStatus();
         if (this.provider !== ctx.provider || (this.provider && this.provider.url) !== ctx.url) {
           throw new Error('Provider changed during updateNetworkId');
         }
         if (ctx.gen !== this._networkRefreshGen) {
           return this._latestNetworkRefresh;
         }
+        if (!status || status.networkId === undefined || status.networkId === null) {
+          throw new Error('Unable to determine networkId from node status');
+        }
+        const { networkId, chainId } = status;
         if (this._configuredChainId !== undefined && chainId !== undefined && chainId !== null) {
           assertTxChainId({ chainId }, this._configuredChainId);
         }
         this.networkId = networkId;
         if (chainId !== undefined && chainId !== null) {
-          this._setDiscoveredChainId(chainId, ctx.provider, ctx.url);
+          this._setDiscoveredChainId(chainId, ctx.provider, ctx.url, ctx.gen);
         } else {
           this.chainId = this._configuredChainId;
           this._discoveredChainIdProvider = undefined;
           this._discoveredChainIdUrl = undefined;
+          this._discoveredChainIdGen = undefined;
         }
         this.wallet.setNetworkId(this.networkId);
         return undefined;
