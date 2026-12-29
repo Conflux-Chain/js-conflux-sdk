@@ -97,10 +97,10 @@ class Conflux {
 
     this.sendRawTransaction = this._decoratePendingTransaction(this.sendRawTransaction);
 
+    this._configuredProvider = this.provider;
+    this._configuredProviderUrl = this.provider && this.provider.url;
     if (networkId) {
       this._configuredNetworkId = networkId;
-      this._configuredProvider = this.provider;
-      this._configuredProviderUrl = this.provider && this.provider.url;
       this.networkId = networkId;
       this.wallet.setNetworkId(networkId);
     }
@@ -270,7 +270,17 @@ class Conflux {
    */
   _expectedChainId() {
     if (this._configuredChainId !== undefined && this._configuredChainId !== null) {
-      return this._configuredChainId;
+      if (
+        (this.provider === this._configuredProvider && (this.provider && this.provider.url) === this._configuredProviderUrl)
+        || (
+          this._discoveredChainIdGen === this._networkRefreshGen
+          && this._discoveredChainIdProvider === this.provider
+          && this._discoveredChainIdUrl === (this.provider && this.provider.url)
+        )
+      ) {
+        return this._configuredChainId;
+      }
+      return undefined;
     }
     if (
       this.chainId !== undefined
@@ -289,7 +299,8 @@ class Conflux {
    */
   _hasNetworkOrChainContext() {
     return (
-      this._expectedChainId() !== undefined
+      this._configuredChainId !== undefined
+      || this._expectedChainId() !== undefined
       || (this.networkId !== undefined && this.networkId !== null)
       || this._discoveredChainIdProvider !== undefined
     );
@@ -398,6 +409,19 @@ class Conflux {
         }
         if (!status || status.chainId === undefined || status.chainId === null) {
           throw new Error('Unable to determine chainId from node status');
+        }
+        if (this._configuredChainId !== undefined) {
+          try {
+            assertTxChainId({ chainId: status.chainId }, this._configuredChainId);
+          } catch (err) {
+            this._mismatchedChainContext = {
+              provider: ctx.provider,
+              url: ctx.url,
+              message: err.message,
+            };
+            throw err;
+          }
+          this._mismatchedChainContext = null;
         }
         this._setDiscoveredChainId(status.chainId, ctx.provider, ctx.url, ctx.gen);
         return this.chainId;

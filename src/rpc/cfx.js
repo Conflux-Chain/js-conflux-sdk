@@ -653,15 +653,21 @@ class CFX extends RPCMethodFactory {
       return this._sendRawTransaction(rawTx);
     }
 
+    normalizeTxType(txSnapshot);
+    normalizeEip1559GasPrice(txSnapshot);
+    validateFeeFields(txSnapshot);
+    addressUtil.assertTxChainId(txSnapshot, undefined);
+
     // Clients without configured or discovered networkId/chainId pass through without extra getStatus RPC
     // (required by test/txAddressNetwork.test.js: "clients without networkId are not checked").
     const expectedChainId = this.conflux._hasNetworkOrChainContext()
       ? await this.conflux._resolveExpectedChainId()
       : undefined;
     this.conflux._assertNetworkContext(ctx, 'sendTransaction');
+    if (txSnapshot.from && this.conflux.wallet.has(`${txSnapshot.from}`)) {
+      throw new Error(`Account ${txSnapshot.from} was added to wallet during sendTransaction`);
+    }
     const txToSend = addressUtil.prepareTxChainId(txSnapshot, expectedChainId);
-    normalizeEip1559GasPrice(txToSend);
-    validateFeeFields(txToSend);
 
     return this.conflux.request({
       method: 'cfx_sendTransaction',

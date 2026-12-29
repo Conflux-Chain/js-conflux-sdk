@@ -1,6 +1,7 @@
 const CONST = require('../CONST');
 const format = require('../util/format');
 const JSBI = require('../util/jsbi');
+const { normalizeChainId } = require('../util/address');
 const { AccessListEntry } = require('../primitives/AccessList');
 
 // Double the base fee to allow for base fee increases before transaction inclusion.
@@ -15,7 +16,6 @@ const QUANTITY_FIELDS = [
   'value',
   'storageLimit',
   'epochHeight',
-  'chainId',
   'type',
 ];
 
@@ -70,6 +70,9 @@ function cloneTxOption(txOption) {
     if (Object.prototype.hasOwnProperty.call(cloned, field)) {
       cloned[field] = cloneQuantity(cloned[field]);
     }
+  }
+  if (Object.prototype.hasOwnProperty.call(cloned, 'chainId') && cloned.chainId !== undefined && cloned.chainId !== null) {
+    cloned.chainId = normalizeChainId(cloned.chainId);
   }
   if (Array.isArray(txOption.accessList)) {
     cloned.accessList = txOption.accessList.map(entry => {

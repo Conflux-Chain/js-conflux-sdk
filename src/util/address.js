@@ -181,38 +181,65 @@ function assertTxAddressNetwork(tx, networkId) {
   });
 }
 
+function describeInvalidChainId(value) {
+  if (typeof value === 'string' && value.length > 64) {
+    return `${value.slice(0, 32)}... (length ${value.length})`;
+  }
+  if (Buffer.isBuffer(value) || value instanceof Uint8Array) {
+    return `bytes(length ${value.length})`;
+  }
+  return String(value);
+}
+
 function normalizeChainId(value) {
   let id;
   if (typeof value === 'bigint') {
-    id = JSBI.BigInt(value.toString());
-    if (JSBI.lessThan(id, ZERO_CHAIN_ID)) {
-      throw new Error(`Invalid chainId: ${value}`);
+    if (value < BigInt(0) || value > BigInt(Number.MAX_SAFE_INTEGER)) {
+      throw new Error(`Invalid chainId: ${describeInvalidChainId(value)}`);
     }
+    id = JSBI.BigInt(value.toString());
   } else if (value instanceof JSBI) {
     id = value;
     if (JSBI.lessThan(id, ZERO_CHAIN_ID)) {
-      throw new Error(`Invalid chainId: ${value}`);
+      throw new Error(`Invalid chainId: ${describeInvalidChainId(value)}`);
     }
   } else if (typeof value === 'number') {
     if (!Number.isSafeInteger(value) || value < 0) {
-      throw new Error(`Invalid chainId: ${value}`);
+      throw new Error(`Invalid chainId: ${describeInvalidChainId(value)}`);
     }
     id = JSBI.BigInt(value);
   } else if (Buffer.isBuffer(value) || value instanceof Uint8Array) {
-    const hex = Buffer.from(value).toString('hex');
+    let start = 0;
+    while (start < value.length && value[start] === 0) {
+      start += 1;
+    }
+    if (value.length - start > 7) {
+      throw new Error(`Invalid chainId: ${describeInvalidChainId(value)}`);
+    }
+    const hex = Buffer.from(value.subarray(start)).toString('hex');
     id = hex.length === 0 ? ZERO_CHAIN_ID : JSBI.BigInt(`0x${hex}`);
   } else if (typeof value === 'string') {
     const trimmed = value.trim();
-    if (/^(0x[0-9a-f]+|\d+)$/i.test(trimmed)) {
-      id = JSBI.BigInt(trimmed);
+    if (/^0x[0-9a-f]+$/i.test(trimmed)) {
+      const significantHex = trimmed.slice(2).replace(/^0+/, '');
+      if (significantHex.length > 14) {
+        throw new Error(`Invalid chainId: ${describeInvalidChainId(value)}`);
+      }
+      id = significantHex.length === 0 ? ZERO_CHAIN_ID : JSBI.BigInt(`0x${significantHex}`);
+    } else if (/^\d+$/.test(trimmed)) {
+      const significantDec = trimmed.replace(/^0+/, '');
+      if (significantDec.length > 16) {
+        throw new Error(`Invalid chainId: ${describeInvalidChainId(value)}`);
+      }
+      id = significantDec.length === 0 ? ZERO_CHAIN_ID : JSBI.BigInt(significantDec);
     } else {
-      throw new Error(`Invalid chainId: ${value}`);
+      throw new Error(`Invalid chainId: ${describeInvalidChainId(value)}`);
     }
   } else {
-    throw new Error(`Invalid chainId: ${value}`);
+    throw new Error(`Invalid chainId: ${describeInvalidChainId(value)}`);
   }
   if (JSBI.greaterThan(id, MAX_SAFE_CHAIN_ID)) {
-    throw new Error(`Invalid chainId: ${value}`);
+    throw new Error(`Invalid chainId: ${describeInvalidChainId(value)}`);
   }
   return JSBI.toNumber(id);
 }

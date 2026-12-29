@@ -141,20 +141,23 @@ class BatchRequester {
           this.conflux._assertNetworkContext(ctx, 'batch execute');
         }
       };
+      const assertSingleSigningDecision = decision => {
+        const { from, shouldLocalSign, expectedAccount } = decision;
+        if (shouldLocalSign) {
+          if (!from || !this.conflux.wallet.has(from)) {
+            throw new Error(`Account ${from} was removed from wallet during batch execute`);
+          }
+          const currentAccount = this.conflux.wallet.get(`${from}`);
+          if (currentAccount !== expectedAccount) {
+            throw new Error(`Account ${from} changed in wallet during batch execute`);
+          }
+        } else if (from && this.conflux.wallet.has(from)) {
+          throw new Error(`Account ${from} was added to wallet during batch execute`);
+        }
+      };
       const assertSigningDecisions = () => {
         for (const decision of signingDecisions.values()) {
-          const { from, shouldLocalSign, expectedAccount } = decision;
-          if (shouldLocalSign) {
-            if (!from || !this.conflux.wallet.has(from)) {
-              throw new Error(`Account ${from} was removed from wallet during batch execute`);
-            }
-            const currentAccount = this.conflux.wallet.get(`${from}`);
-            if (currentAccount !== expectedAccount) {
-              throw new Error(`Account ${from} changed in wallet during batch execute`);
-            }
-          } else if (from && this.conflux.wallet.has(from)) {
-            throw new Error(`Account ${from} was added to wallet during batch execute`);
-          }
+          assertSingleSigningDecision(decision);
         }
       };
       const nonceState = {
@@ -166,7 +169,7 @@ class BatchRequester {
 
       // prepare transaction nonce and sign it on execution-local copies
       const _requests = [];
-      const { decodedRawTxs } = await this._prepareTxCommonInfo(workingRequests, signingDecisions);
+      const { decodedRawTxs } = await this._prepareTxCommonInfo(workingRequests, signingDecisions, assertBatchState);
       assertBatchState();
       await this._prepareTxNonce(workingRequests, nonceState, decodedRawTxs, signingDecisions, assertBatchState);
       assertBatchState();
@@ -181,7 +184,7 @@ class BatchRequester {
           const decision = signingDecisions.get(req);
           if (decision && decision.shouldLocalSign) {
             assertBatchState();
-            assertSigningDecisions();
+            assertSingleSigningDecision(decision);
             // eslint-disable-next-line no-await-in-loop
             const signedTx = await decision.expectedAccount.signTransaction(req.params[0]);
             // change method to cfx_sendRawTransaction
@@ -259,7 +262,8 @@ class BatchRequester {
     }
   }
 
-  async _prepareTxCommonInfo(requests = this.requests, signingDecisions = null) {
+  async _prepareTxCommonInfo(requests = this.requests, signingDecisions = null, assertBatchState = null) {
+    const { defaultGasPrice } = this.conflux;
     let epochHeightPromise;
     let gasPricePromise;
     let maxPriorityFeePromise;
@@ -267,6 +271,9 @@ class BatchRequester {
 
     const getEpochHeight = () => {
       if (!epochHeightPromise) {
+        if (assertBatchState) {
+          assertBatchState();
+        }
         epochHeightPromise = this.conflux.cfx.epochNumber();
       }
       return epochHeightPromise;
@@ -274,6 +281,9 @@ class BatchRequester {
 
     const getGasPrice = () => {
       if (!gasPricePromise) {
+        if (assertBatchState) {
+          assertBatchState();
+        }
         gasPricePromise = this.conflux.cfx.gasPrice();
       }
       return gasPricePromise;
@@ -281,6 +291,9 @@ class BatchRequester {
 
     const getMaxPriorityFeePerGas = () => {
       if (!maxPriorityFeePromise) {
+        if (assertBatchState) {
+          assertBatchState();
+        }
         maxPriorityFeePromise = this.conflux.cfx.maxPriorityFeePerGas();
       }
       return maxPriorityFeePromise;
@@ -289,6 +302,9 @@ class BatchRequester {
     const getBaseFeePerGas = epochHeight => {
       const key = format.epochNumber(epochHeight);
       if (!baseFeePromises.has(key)) {
+        if (assertBatchState) {
+          assertBatchState();
+        }
         const promise = this.conflux.cfx.getBlockByEpochNumber(epochHeight, false).then(block => {
           if (!block) {
             throw new Error(`Block not found for epoch ${epochHeight}`);
@@ -346,7 +362,7 @@ class BatchRequester {
           if (!hasMaxPriority) {
             needsMaxPriorityFee = true;
           }
-        } else if (!hasGasPrice && !isDefined(this.conflux.defaultGasPrice)) {
+        } else if (!hasGasPrice && !isDefined(defaultGasPrice)) {
           needsGasPrice = true;
         }
 
@@ -357,6 +373,9 @@ class BatchRequester {
     let expectedChainId;
     if (hasLocalSign || ((txEntries.length > 0 || decodedRawTxs.size > 0) && this.conflux._hasNetworkOrChainContext())) {
       expectedChainId = await this.conflux._resolveExpectedChainId();
+      if (assertBatchState) {
+        assertBatchState();
+      }
       for (const decodedTx of decodedRawTxs.values()) {
         assertTxChainId(decodedTx, expectedChainId);
       }
@@ -373,6 +392,9 @@ class BatchRequester {
         const commonEpochHeight = await getEpochHeight();
         if (stopped) {
           return;
+        }
+        if (assertBatchState) {
+          assertBatchState();
         }
         for (const { draft } of txEntries) {
           if (!isDefined(draft.epochHeight)) {
@@ -405,6 +427,9 @@ class BatchRequester {
             const epoch = epochsToFetch[nextIndex];
             nextIndex += 1;
             try {
+              if (assertBatchState) {
+                assertBatchState();
+              }
               // eslint-disable-next-line no-await-in-loop
               await getBaseFeePerGas(epoch);
             } catch (err) {
@@ -446,8 +471,8 @@ class BatchRequester {
           delete draft.maxPriorityFeePerGas;
         }
         if (!isDefined(draft.gasPrice)) {
-          if (isDefined(this.conflux.defaultGasPrice)) {
-            draft.gasPrice = this.conflux.defaultGasPrice;
+          if (isDefined(defaultGasPrice)) {
+            draft.gasPrice = defaultGasPrice;
           } else {
             // eslint-disable-next-line no-await-in-loop
             draft.gasPrice = await getGasPrice();
