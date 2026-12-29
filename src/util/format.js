@@ -154,7 +154,7 @@ format.bigIntFromBuffer = format.bigInt.$before(v => (v.length === 0 ? '0x0' : f
  * > format.bigUInt('-1')
  Error("not match bigUInt")
  */
-format.bigUInt = format.bigInt.$validate(v => v >= 0, 'bigUInt');
+format.bigUInt = format.bigInt.$validate(v => JSBI.greaterThanOrEqual(v, JSBI.BigInt(0)), 'bigUInt');
 
 /**
  * When encoding QUANTITIES (integers, numbers): encode as hex, prefix with "0x", the most compact representation (slight exception: zero should be represented as "0x0")

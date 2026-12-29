@@ -1,7 +1,50 @@
 const Transaction = require('../Transaction');
-const { MIN_GAS_PRICE } = require('../CONST');
+const { MIN_GAS_PRICE, TRANSACTION_TYPE_EIP1559 } = require('../CONST');
+const { isDefined, normalizeTxType, validateFeeFields, populateEip1559Fees } = require('../rpc/txFee');
 const sign = require('./sign');
 const format = require('./format');
+
+function isEip1559Tx(txInfo) {
+  return txInfo.type === TRANSACTION_TYPE_EIP1559
+    || (!isDefined(txInfo.type) && (isDefined(txInfo.maxFeePerGas) || isDefined(txInfo.maxPriorityFeePerGas)));
+}
+
+async function populateTxFees(txInfo, { getMaxPriorityFeePerGas, getLatestBlock }) {
+  if (txInfo.gasPrice === null) {
+    delete txInfo.gasPrice;
+  }
+  if (txInfo.maxFeePerGas === null) {
+    delete txInfo.maxFeePerGas;
+  }
+  if (txInfo.maxPriorityFeePerGas === null) {
+    delete txInfo.maxPriorityFeePerGas;
+  }
+  normalizeTxType(txInfo);
+  if (
+    txInfo.type === TRANSACTION_TYPE_EIP1559
+    && isDefined(txInfo.gasPrice)
+    && !isDefined(txInfo.maxFeePerGas)
+    && !isDefined(txInfo.maxPriorityFeePerGas)
+  ) {
+    const fee = format.bigUInt(txInfo.gasPrice);
+    txInfo.maxFeePerGas = fee;
+    txInfo.maxPriorityFeePerGas = fee;
+    delete txInfo.gasPrice;
+  }
+  validateFeeFields(txInfo);
+  if (isEip1559Tx(txInfo)) {
+    txInfo.type = TRANSACTION_TYPE_EIP1559;
+    await populateEip1559Fees(txInfo, {
+      getMaxPriorityFeePerGas,
+      getBaseFeePerGas: async () => {
+        const block = await getLatestBlock();
+        return block && block.baseFeePerGas;
+      },
+    });
+  } else if (!txInfo.gasPrice) {
+    txInfo.gasPrice = MIN_GAS_PRICE;
+  }
+}
 
 function parseSignature(sig) {
   return {
@@ -12,6 +55,7 @@ function parseSignature(sig) {
 }
 
 async function signWithMetaMask(txInfo) {
+  normalizeTxType(txInfo);
   const tx = new Transaction(txInfo);
   const unsignedHash = format.hex(sign.keccak256(tx.encode(false)));
   /* eslint-disable */
@@ -30,14 +74,15 @@ async function useEthereumPrepareTx(txInfo, callRPC) {
   if (!txInfo.chainId) {
     txInfo.chainId = await callRPC({ method: 'eth_chainId' });
   }
-  if (!txInfo.gasPrice) {
-    txInfo.gasPrice = MIN_GAS_PRICE;
-  }
-  if (!txInfo.nonce) {
-    txInfo.nonce = await callRPC({ method: 'eth_getTransactionCount', params: [txInfo.from] });
-  }
   if (!txInfo.epochHeight) {
     txInfo.epochHeight = await callRPC({ method: 'eth_blockNumber', params: [] });
+  }
+  await populateTxFees(txInfo, {
+    getMaxPriorityFeePerGas: () => callRPC({ method: 'eth_maxPriorityFeePerGas', params: [] }),
+    getLatestBlock: () => callRPC({ method: 'eth_getBlockByNumber', params: ['latest', false] }),
+  });
+  if (!txInfo.nonce) {
+    txInfo.nonce = await callRPC({ method: 'eth_getTransactionCount', params: [txInfo.from] });
   }
 }
 
@@ -86,14 +131,15 @@ async function useConfluxPrepareTx(txInfo, callRPC) {
       txInfo.storageLimit = storageCollateralized;
     }
   }
-  if (!txInfo.gasPrice) {
-    txInfo.gasPrice = MIN_GAS_PRICE;
-  }
-  if (!txInfo.nonce) {
-    txInfo.nonce = await callRPC('cfx_getNextNonce', txInfo.from);
-  }
   if (!txInfo.epochHeight) {
     txInfo.epochHeight = await callRPC('cfx_epochNumber');
+  }
+  await populateTxFees(txInfo, {
+    getMaxPriorityFeePerGas: () => callRPC('cfx_maxPriorityFeePerGas'),
+    getLatestBlock: () => callRPC('cfx_getBlockByEpochNumber', 'latest_state', false),
+  });
+  if (!txInfo.nonce) {
+    txInfo.nonce = await callRPC('cfx_getNextNonce', txInfo.from);
   }
   return txInfo;
 }
