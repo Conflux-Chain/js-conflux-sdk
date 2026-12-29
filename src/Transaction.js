@@ -275,7 +275,8 @@ class Transaction {
       throw new Error('`chainId` is required to sign a transaction');
     }
     // the same network as the `from` address below
-    const expectedNetworkId = networkId || this._networkId || this.chainId;
+    const hasExplicitNetworkId = networkId !== undefined && networkId !== null;
+    const expectedNetworkId = hasExplicitNetworkId ? networkId : (this._networkId || this.chainId);
     const privateKeyBuffer = format.hexBuffer(privateKey);
     const { r, s, v } = ecdsaSign(keccak256(this.encode(false, expectedNetworkId)), privateKeyBuffer);
     this.r = format.hex(r);
@@ -284,8 +285,8 @@ class Transaction {
 
     const addressBuffer = privateKeyToAddress(privateKeyBuffer);
     this.from = format.address(addressBuffer, expectedNetworkId);
-    if (networkId !== undefined && networkId !== null) {
-      Reflect.defineProperty(this, '_networkId', { value: networkId, configurable: true });
+    if (hasExplicitNetworkId) {
+      Reflect.defineProperty(this, '_networkId', { value: expectedNetworkId, configurable: true });
     }
 
     return this;
