@@ -77,7 +77,7 @@ function wrapEthereum(provider) {
   if (typeof ethereum === 'undefined') {
     throw new Error('MetaMask is not installed!');
   }
-  const originRequest = provider.request;
+  const originRequest = provider.request.bind(provider);
 
   async function request(payload) {
     const { method, params } = payload;

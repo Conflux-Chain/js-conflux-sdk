@@ -70,14 +70,10 @@ class BatchRequester {
     let cloned = txOption;
     if (txOption && typeof txOption === 'object') {
       cloned = { ...txOption };
-      if (Buffer.isBuffer(txOption.data) || txOption.data instanceof Uint8Array) {
-        cloned.data = format.hex(txOption.data);
-      }
-      if (Buffer.isBuffer(txOption.from) || txOption.from instanceof Uint8Array) {
-        cloned.from = format.hex(txOption.from);
-      }
-      if (Buffer.isBuffer(txOption.to) || txOption.to instanceof Uint8Array) {
-        cloned.to = format.hex(txOption.to);
+      for (const field of ['data', 'from', 'to']) {
+        if (Object.hasOwn(cloned, field)) {
+          cloned[field] = cloneBinary(cloned[field]);
+        }
       }
       if (Buffer.isBuffer(txOption.chainId) || txOption.chainId instanceof Uint8Array) {
         cloned.chainId = normalizeChainId(txOption.chainId);
@@ -253,7 +249,6 @@ class BatchRequester {
         if (!isDefined(draft.chainId)) {
           draft.chainId = isDefined(expectedChainId) ? expectedChainId : this.conflux.networkId;
         }
-        assertTxChainId(draft, expectedChainId);
 
         if (!isDefined(draft.epochHeight)) {
           needsEpochHeight = true;
@@ -264,10 +259,6 @@ class BatchRequester {
 
         const isEip1559 = draft.type === CONST.TRANSACTION_TYPE_EIP1559
           || (!isDefined(draft.type) && (hasMaxFee || hasMaxPriority));
-
-        if (isEip1559 && hasGasPrice) {
-          throw new Error('`gasPrice` should not be set for EIP-1559 transaction');
-        }
 
         if (isEip1559) {
           if (!hasMaxPriority) {

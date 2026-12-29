@@ -1,7 +1,7 @@
 const Big = require('big.js');
 const CONST = require('../CONST');
 const format = require('../util/format');
-const { isDefined } = require('./txFee');
+const { isDefined, populateEip1559Fees } = require('./txFee');
 
 class AdvancedRPCUtilities {
   constructor(conflux) {
@@ -69,7 +69,20 @@ class AdvancedRPCUtilities {
     options = this.conflux._formatCallTx(options);
     let rawGasPrice = BigInt(1);
     if (isDefined(options.gasPrice)) rawGasPrice = options.gasPrice;
-    if (isDefined(options.maxFeePerGas)) rawGasPrice = options.maxFeePerGas;
+    if (isDefined(options.maxFeePerGas)) {
+      rawGasPrice = options.maxFeePerGas;
+    } else if (isDefined(options.maxPriorityFeePerGas)) {
+      const feeDraft = { maxPriorityFeePerGas: options.maxPriorityFeePerGas };
+      await populateEip1559Fees(feeDraft, {
+        getMaxPriorityFeePerGas: () => this.conflux.cfx.maxPriorityFeePerGas(),
+        getBaseFeePerGas: async () => {
+          const targetEpoch = isDefined(epochNumber) ? epochNumber : 'latest_state';
+          const block = await this.conflux.cfx.getBlockByEpochNumber(targetEpoch, false);
+          return block && block.baseFeePerGas;
+        },
+      });
+      rawGasPrice = feeDraft.maxFeePerGas;
+    }
     const gasPrice = format.bigInt(rawGasPrice);
     const txValue = format.bigInt(options.value || BigInt(0));
     const gasFee = gasPrice * estimateResult.gasLimit;

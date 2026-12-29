@@ -4,6 +4,7 @@ const format = require('./util/format');
 const cfxFormat = require('./rpc/types/formatter');
 const { AccessList } = require('./primitives/AccessList');
 const { assertTxAddressNetwork } = require('./util/address');
+const { validateFeeFields } = require('./rpc/txFee');
 const {
   TXRLP_TYPE_PREFIX_2930,
   TXRLP_TYPE_PREFIX_1559,
@@ -88,8 +89,8 @@ class Transaction {
     assertCanonicalRlpUint(v, 'v');
     assertCanonicalRlpUint(r, 'r');
     assertCanonicalRlpUint(s, 's');
-    if (!Buffer.isBuffer(to)) {
-      throw new Error('Invalid RLP field "to": expected Buffer');
+    if (!Buffer.isBuffer(to) || (to.length !== 0 && to.length !== 20)) {
+      throw new Error('Invalid RLP field "to": expected an empty or 20-byte Buffer');
     }
     if (!Buffer.isBuffer(data)) {
       throw new Error('Invalid RLP field "data": expected Buffer');
@@ -333,25 +334,14 @@ class Transaction {
   }
 
   _validateFields(type) {
-    const hasGasPrice = this.gasPrice !== undefined && this.gasPrice !== null;
-    const hasMaxFee = this.maxFeePerGas !== undefined && this.maxFeePerGas !== null;
-    const hasMaxPriority = this.maxPriorityFeePerGas !== undefined && this.maxPriorityFeePerGas !== null;
-
-    if (type === TRANSACTION_TYPE_LEGACY) {
-      if (hasMaxFee || hasMaxPriority) {
-        throw new Error('Legacy transaction cannot specify maxFeePerGas or maxPriorityFeePerGas');
-      }
-      if (this.accessList !== undefined && this.accessList !== null) {
-        throw new Error('Legacy transaction cannot specify accessList');
-      }
-    } else if (type === TRANSACTION_TYPE_EIP2930) {
-      if (hasMaxFee || hasMaxPriority) {
-        throw new Error('EIP-2930 transaction cannot specify maxFeePerGas or maxPriorityFeePerGas');
-      }
-    } else if (type === TRANSACTION_TYPE_EIP1559) {
-      if (hasGasPrice) {
-        throw new Error('EIP-1559 transaction cannot specify gasPrice');
-      }
+    validateFeeFields({
+      type,
+      gasPrice: this.gasPrice,
+      maxFeePerGas: this.maxFeePerGas,
+      maxPriorityFeePerGas: this.maxPriorityFeePerGas,
+    });
+    if (type === TRANSACTION_TYPE_LEGACY && this.accessList !== undefined && this.accessList !== null) {
+      throw new Error('Legacy transaction cannot specify accessList');
     }
   }
 

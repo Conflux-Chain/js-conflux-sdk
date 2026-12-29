@@ -50,7 +50,7 @@ describe('Transaction signing, encoding, and RLP validation', () => {
       epochHeight: 1,
       chainId: 1,
     });
-    expect(() => legacyWith1559.encode(false)).toThrow(/Legacy transaction cannot specify maxFeePerGas/);
+    expect(() => legacyWith1559.encode(false)).toThrow(/gasPrice.*should not be set with/);
 
     const legacyWithAccessList = new Transaction({
       type: 0,
@@ -79,7 +79,7 @@ describe('Transaction signing, encoding, and RLP validation', () => {
       epochHeight: 1,
       chainId: 1,
     });
-    expect(() => eip1559WithGasPrice.encode(false)).toThrow(/EIP-1559 transaction cannot specify gasPrice/);
+    expect(() => eip1559WithGasPrice.encode(false)).toThrow(/gasPrice.*should not be set with/);
   });
 
   test('decodeLegacy rejects extra RLP fields and non-canonical integer encodings', () => {

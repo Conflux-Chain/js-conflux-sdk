@@ -194,7 +194,7 @@ function normalizeChainId(value) {
     id = hex.length === 0 ? BigInt(0) : BigInt(`0x${hex}`);
   } else if (typeof value === 'string') {
     const trimmed = value.trim();
-    if (/^(0x[0-9a-fA-F]+|\d+)$/.test(trimmed)) {
+    if (/^(0x[0-9a-f]+|\d+)$/i.test(trimmed)) {
       id = BigInt(trimmed);
     } else {
       throw new Error(`Invalid chainId: ${value}`);
