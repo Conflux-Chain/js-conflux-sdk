@@ -284,7 +284,9 @@ class Transaction {
 
     const addressBuffer = privateKeyToAddress(privateKeyBuffer);
     this.from = format.address(addressBuffer, expectedNetworkId);
-    Reflect.defineProperty(this, '_networkId', { value: expectedNetworkId, configurable: true });
+    if (networkId !== undefined && networkId !== null) {
+      Reflect.defineProperty(this, '_networkId', { value: networkId, configurable: true });
+    }
 
     return this;
   }
