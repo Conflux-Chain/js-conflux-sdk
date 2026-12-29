@@ -4,6 +4,7 @@ const {
   isDefined,
   cloneTxOption,
   normalizeTxType,
+  normalizeEip1559GasPrice,
   validateFeeFields,
   populateEip1559Fees,
 } = require('../rpc/txFee');
@@ -57,10 +58,8 @@ function isEip1559Tx(txInfo) {
 function prepareAndValidateFees(txInfo) {
   normalizeNullFees(txInfo);
   normalizeTxType(txInfo);
+  normalizeEip1559GasPrice(txInfo);
   validateFeeFields(txInfo);
-  if (txInfo.type === TRANSACTION_TYPE_EIP1559 && isDefined(txInfo.gasPrice)) {
-    throw new Error('`gasPrice` should not be set for EIP-1559 transaction');
-  }
 }
 
 async function populateTxFees(txInfo, { getMaxPriorityFeePerGas, getLatestBlock }) {
@@ -102,16 +101,17 @@ async function useEthereumPrepareTx(txInfo, callRPC) {
 
 function hasConfluxPrefix(txInfo) {
   const addresses = [txInfo.from, txInfo.to];
-  if (Array.isArray(txInfo.accessList)) {
-    for (const entry of txInfo.accessList) {
-      if (Array.isArray(entry)) {
-        addresses.push(entry[0]);
-      } else if (entry && typeof entry === 'object') {
-        if (isDefined(entry.networkId)) {
-          return true;
-        }
-        addresses.push(entry.address);
+  const entries = Array.isArray(txInfo.accessList)
+    ? txInfo.accessList
+    : (txInfo.accessList && txInfo.accessList.entries) || [];
+  for (const entry of entries) {
+    if (Array.isArray(entry)) {
+      addresses.push(entry[0]);
+    } else if (entry && typeof entry === 'object') {
+      if (isDefined(entry.networkId)) {
+        return true;
       }
+      addresses.push(entry.address);
     }
   }
   return addresses.some(addr => isDefined(addr) && hasNetworkPrefix(String(addr)));
@@ -159,9 +159,11 @@ function wrapEthereum(provider) {
 async function useConfluxPrepareTx(txInfo, callRPC) {
   prepareAndValidateFees(txInfo);
   let resolvedNetworkId = txInfo.networkId;
-  if (!txInfo.chainId) {
+  if (!txInfo.chainId || (!isDefined(resolvedNetworkId) && hasConfluxPrefix(txInfo))) {
     const status = await callRPC('cfx_getStatus');
-    txInfo.chainId = status.chainId;
+    if (!txInfo.chainId) {
+      txInfo.chainId = status.chainId;
+    }
     if (!isDefined(resolvedNetworkId) && isDefined(status.networkId)) {
       resolvedNetworkId = status.networkId;
     }
