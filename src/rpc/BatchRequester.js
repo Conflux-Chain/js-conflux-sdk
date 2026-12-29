@@ -2,6 +2,7 @@ const RPCError = require('../provider/RPCError');
 const Transaction = require('../Transaction');
 const CONST = require('../CONST');
 const format = require('../util/format');
+const { AccessListEntry } = require('../primitives/AccessList');
 const { assertTxAddressNetwork, assertTxChainId } = require('../util/address');
 const {
   isDefined,
@@ -13,6 +14,13 @@ const {
 const SEND_TX_METHOD = 'cfx_sendTransaction';
 const SEND_RAW_TX_METHOD = 'cfx_sendRawTransaction';
 const BASE_FEE_FETCH_CONCURRENCY = 8;
+
+function cloneStorageKeys(keys) {
+  if (!Array.isArray(keys)) {
+    return keys;
+  }
+  return keys.map(key => (Buffer.isBuffer(key) || key instanceof Uint8Array ? format.hex(key) : key));
+}
 
 class BatchRequester {
   /**
@@ -60,13 +68,16 @@ class BatchRequester {
       }
       if (Array.isArray(txOption.accessList)) {
         cloned.accessList = txOption.accessList.map(entry => {
+          if (entry instanceof AccessListEntry) {
+            return new AccessListEntry(entry.address, cloneStorageKeys(entry.storageKeys), entry.networkId);
+          }
           if (Array.isArray(entry)) {
-            return [entry[0], Array.isArray(entry[1]) ? entry[1].slice() : entry[1]];
+            return [entry[0], cloneStorageKeys(entry[1])];
           }
           if (entry && typeof entry === 'object') {
             return {
               ...entry,
-              ...(Array.isArray(entry.storageKeys) ? { storageKeys: entry.storageKeys.slice() } : {}),
+              ...(Array.isArray(entry.storageKeys) ? { storageKeys: cloneStorageKeys(entry.storageKeys) } : {}),
             };
           }
           return entry;
@@ -218,12 +229,14 @@ class BatchRequester {
       if (req.method === SEND_TX_METHOD && req.params[0]) {
         const tx = req.params[0];
         assertTxAddressNetwork(tx, this.conflux.networkId);
-        assertTxChainId(tx, this.conflux._expectedChainId());
+        const expectedChainId = this.conflux._expectedChainId();
+        assertTxChainId(tx, expectedChainId);
         const draft = { ...tx };
 
-        if (!draft.chainId) {
-          draft.chainId = this.conflux.networkId;
+        if (!isDefined(draft.chainId)) {
+          draft.chainId = isDefined(expectedChainId) ? expectedChainId : this.conflux.networkId;
         }
+        assertTxChainId(draft, expectedChainId);
 
         if (!isDefined(draft.epochHeight)) {
           needsEpochHeight = true;

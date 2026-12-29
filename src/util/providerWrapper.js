@@ -1,5 +1,6 @@
 const Transaction = require('../Transaction');
 const { MIN_GAS_PRICE } = require('../CONST');
+const { isDefined } = require('../rpc/txFee');
 const sign = require('./sign');
 const format = require('./format');
 
@@ -26,15 +27,28 @@ async function signWithMetaMask(txInfo) {
   return tx.serialize();
 }
 
+function normalizeNullFees(txInfo) {
+  if (txInfo.gasPrice === null) {
+    delete txInfo.gasPrice;
+  }
+  if (txInfo.maxFeePerGas === null) {
+    delete txInfo.maxFeePerGas;
+  }
+  if (txInfo.maxPriorityFeePerGas === null) {
+    delete txInfo.maxPriorityFeePerGas;
+  }
+}
+
 function isEip1559Tx(txInfo) {
   return (
-    Number(txInfo.type) === 2
-    || txInfo.maxFeePerGas !== undefined
-    || txInfo.maxPriorityFeePerGas !== undefined
+    (isDefined(txInfo.type) && Number(txInfo.type) === 2)
+    || isDefined(txInfo.maxFeePerGas)
+    || isDefined(txInfo.maxPriorityFeePerGas)
   );
 }
 
 async function useEthereumPrepareTx(txInfo, callRPC) {
+  normalizeNullFees(txInfo);
   if (!txInfo.chainId) {
     txInfo.chainId = await callRPC({ method: 'eth_chainId' });
   }
@@ -76,6 +90,7 @@ function wrapEthereum(provider) {
 }
 
 async function useConfluxPrepareTx(txInfo, callRPC) {
+  normalizeNullFees(txInfo);
   if (!txInfo.chainId) {
     const { chainId } = await callRPC('cfx_getStatus');
     txInfo.chainId = chainId;

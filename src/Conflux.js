@@ -103,6 +103,7 @@ class Conflux {
       this.wallet.setNetworkId(networkId);
     }
     if (chainId !== undefined && chainId !== null) {
+      this._configuredChainId = chainId;
       this.chainId = chainId;
     }
 
@@ -262,6 +263,9 @@ class Conflux {
    * @private
    */
   _expectedChainId() {
+    if (this._configuredChainId !== undefined && this._configuredChainId !== null) {
+      return this._configuredChainId;
+    }
     if (this.chainId !== undefined && this.chainId !== null) {
       return this.chainId;
     }
@@ -273,6 +277,9 @@ class Conflux {
    */
   async updateNetworkId() {
     const { networkId, chainId } = await this.getStatus();
+    if (this._configuredChainId !== undefined && chainId !== undefined && chainId !== null) {
+      assertTxChainId({ chainId }, this._configuredChainId);
+    }
     this.networkId = networkId;
     if (chainId !== undefined && chainId !== null) {
       this.chainId = chainId;
@@ -912,14 +919,19 @@ class Conflux {
    */
   async sendTransaction(options, password) {
     assertTxAddressNetwork(options, this.networkId);
-    assertTxChainId(options, this._expectedChainId());
+    const expectedChainId = this._expectedChainId();
+    assertTxChainId(options, expectedChainId);
 
     if (this.wallet.has(`${options.from}`)) {
       const rawTx = await this.cfx.populateAndSignTransaction(options);
       return this.sendRawTransaction(rawTx);
     }
 
-    const params = [this._formatCallTx(options)];
+    const txToSend = (options.chainId === undefined || options.chainId === null)
+      && expectedChainId !== undefined && expectedChainId !== null
+      ? { ...options, chainId: expectedChainId }
+      : options;
+    const params = [this._formatCallTx(txToSend)];
     if (password) params.push(password);
     return this.request({
       method: 'cfx_sendTransaction',

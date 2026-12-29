@@ -274,7 +274,7 @@ class Transaction {
       throw new Error('`chainId` is required to sign a transaction');
     }
     // the same network as the `from` address below
-    const expectedNetworkId = networkId || this.chainId;
+    const expectedNetworkId = networkId || this._networkId || this.chainId;
     assertTxAddressNetwork(this, expectedNetworkId);
     const privateKeyBuffer = format.hexBuffer(privateKey);
     const { r, s, v } = ecdsaSign(keccak256(this.encode(false, expectedNetworkId)), privateKeyBuffer);

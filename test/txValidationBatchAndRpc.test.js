@@ -1,4 +1,5 @@
 const { Conflux, Transaction, format } = require('../src');
+const { AccessListEntry } = require('../src/primitives/AccessList');
 const rlp = require('../src/util/rlp');
 const cfxFormat = require('../src/rpc/types/formatter');
 
@@ -121,10 +122,12 @@ describe('Transaction signing, encoding, and RLP validation', () => {
     expect(() => tx.sign(TEST_PK, 1)).toThrow(/belongs to network 8888/);
     expect(tx.serialize()).toBe(originalRaw);
 
-    // Reconstructing with explicit networkId preserves serialize() and hash
+    // Reconstructing with explicit networkId preserves serialize(), hash, and sign(pk) without networkId arg
     const rebuilt = new Transaction({ ...tx, networkId: 8888 });
     expect(rebuilt.serialize()).toBe(originalRaw);
     expect(rebuilt.hash).toBe(tx.hash);
+    expect(() => rebuilt.sign(TEST_PK)).not.toThrow();
+    expect(rebuilt.serialize()).toBe(originalRaw);
   });
 });
 
@@ -189,6 +192,20 @@ describe('Conflux & Advanced & CFX RPC fixes', () => {
       to: addr8888,
       chainId: 8888,
     })).rejects.toThrow(/chainId.*does not match/);
+
+    // Omitted chainId defaults to expectedChainId on node-signed sendTransaction
+    await custom.sendTransaction({ from: addr8888, to: addr8888 });
+    expect(custom.request).toHaveBeenLastCalledWith({
+      method: 'cfx_sendTransaction',
+      params: [expect.objectContaining({ chainId: '0x270f' })],
+    });
+
+    // Configured chainId mismatch during updateNetworkId rejects before mutating state
+    const pinned = new Conflux({ networkId: 1, chainId: 1 });
+    pinned.getStatus = jest.fn(async () => ({ networkId: 1029, chainId: 1029 }));
+    await expect(pinned.updateNetworkId()).rejects.toThrow(/chainId.*does not match/);
+    expect(pinned.networkId).toBe(1);
+    expect(pinned.chainId).toBe(1);
   });
 
   test('getLogs formatter preserves fromBlock and toBlock', () => {
@@ -211,27 +228,35 @@ describe('Conflux & Advanced & CFX RPC fixes', () => {
 });
 
 describe('BatchRequester fixes', () => {
-  test('addTransaction clones txOption, binary data, and accessList storageKeys', () => {
+  test('addTransaction clones txOption, binary data, AccessListEntry networkId, and byte storageKeys', () => {
     const conflux = new Conflux({ networkId: 1 });
     const batch = conflux.BatchRequest();
     const sharedData = Buffer.from([0x01, 0x02]);
-    const sharedKeys = [`0x${'0'.repeat(63)}1`];
+    const keyBuf = Buffer.alloc(32, 0x11);
+    const sharedKeys = [keyBuf];
+    const entry = new AccessListEntry(format.address(TESTNET_USER, 1029), [Buffer.alloc(32, 0x22)]);
     const reusable = {
       from: TESTNET_USER,
       to: TESTNET_USER,
       value: 1,
       data: sharedData,
-      accessList: [{ address: TESTNET_USER, storageKeys: sharedKeys }],
+      accessList: [
+        { address: TESTNET_USER, storageKeys: sharedKeys },
+        entry,
+      ],
     };
     batch.addTransaction(reusable);
     reusable.value = 2;
     sharedData[0] = 0xff;
+    keyBuf[0] = 0xff;
     sharedKeys.push(`0x${'0'.repeat(63)}2`);
     batch.addTransaction(reusable);
 
     expect(batch.requests[0].params[0].value).toBe(1);
     expect(batch.requests[0].params[0].data).toBe('0x0102');
-    expect(batch.requests[0].params[0].accessList[0].storageKeys).toEqual([`0x${'0'.repeat(63)}1`]);
+    expect(batch.requests[0].params[0].accessList[0].storageKeys).toEqual([`0x${'11'.repeat(32)}`]);
+    expect(batch.requests[0].params[0].accessList[1]).toBeInstanceOf(AccessListEntry);
+    expect(batch.requests[0].params[0].accessList[1].networkId).toBe(1029);
     expect(batch.requests[1].params[0].value).toBe(2);
     expect(batch.requests[1].params[0].data).toBe('0xff02');
     expect(batch.requests[1].params[0].accessList[0].storageKeys.length).toBe(2);
