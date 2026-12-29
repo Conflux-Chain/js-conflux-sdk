@@ -3,7 +3,7 @@ const format = require('../util/format');
 const JSBI = require('../util/jsbi');
 
 // Double the base fee to allow for base fee increases before transaction inclusion.
-const BASE_FEE_MULTIPLIER = BigInt(2);
+const BASE_FEE_MULTIPLIER = JSBI.BigInt(2);
 
 function isDefined(value) {
   return value !== undefined && value !== null;
@@ -52,7 +52,7 @@ async function populateEip1559Fees(tx, { getMaxPriorityFeePerGas, getBaseFeePerG
 
   if (hasExplicitMaxFee) {
     maxFeePerGas = format.bigUInt(tx.maxFeePerGas);
-    if (!hasExplicitPriority && maxPriorityFeePerGas > maxFeePerGas) {
+    if (!hasExplicitPriority && JSBI.greaterThan(maxPriorityFeePerGas, maxFeePerGas)) {
       maxPriorityFeePerGas = maxFeePerGas;
     }
   } else {
@@ -60,7 +60,7 @@ async function populateEip1559Fees(tx, { getMaxPriorityFeePerGas, getBaseFeePerG
       throw new Error('Block baseFeePerGas is not available for EIP-1559 fee estimation');
     }
     const normalizedBaseFee = format.bigUInt(rawBaseFee);
-    maxFeePerGas = maxPriorityFeePerGas + normalizedBaseFee * BASE_FEE_MULTIPLIER;
+    maxFeePerGas = JSBI.add(maxPriorityFeePerGas, JSBI.multiply(normalizedBaseFee, BASE_FEE_MULTIPLIER));
   }
 
   if (JSBI.lessThan(maxFeePerGas, maxPriorityFeePerGas)) {

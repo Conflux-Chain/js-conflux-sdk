@@ -1,17 +1,28 @@
 const Transaction = require('../Transaction');
 const { MIN_GAS_PRICE, TRANSACTION_TYPE_EIP1559 } = require('../CONST');
-const { isDefined, normalizeTxType, populateEip1559Fees } = require('../rpc/txFee');
+const { isDefined, normalizeTxType, validateFeeFields, populateEip1559Fees } = require('../rpc/txFee');
 const sign = require('./sign');
 const format = require('./format');
 
 function isEip1559Tx(txInfo) {
-  return (isDefined(txInfo.type) && format.uInt(txInfo.type) === TRANSACTION_TYPE_EIP1559)
-    || isDefined(txInfo.maxFeePerGas)
-    || isDefined(txInfo.maxPriorityFeePerGas);
+  return txInfo.type === TRANSACTION_TYPE_EIP1559
+    || (!isDefined(txInfo.type) && (isDefined(txInfo.maxFeePerGas) || isDefined(txInfo.maxPriorityFeePerGas)));
 }
 
 async function populateTxFees(txInfo, { getMaxPriorityFeePerGas, getBlock }) {
   normalizeTxType(txInfo);
+  if (
+    txInfo.type === TRANSACTION_TYPE_EIP1559
+    && isDefined(txInfo.gasPrice)
+    && !isDefined(txInfo.maxFeePerGas)
+    && !isDefined(txInfo.maxPriorityFeePerGas)
+  ) {
+    const fee = format.bigUInt(txInfo.gasPrice);
+    txInfo.maxFeePerGas = fee;
+    txInfo.maxPriorityFeePerGas = fee;
+    delete txInfo.gasPrice;
+  }
+  validateFeeFields(txInfo);
   if (isEip1559Tx(txInfo)) {
     txInfo.type = TRANSACTION_TYPE_EIP1559;
     await populateEip1559Fees(txInfo, {
