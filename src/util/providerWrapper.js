@@ -26,11 +26,19 @@ async function signWithMetaMask(txInfo) {
   return tx.serialize();
 }
 
+function isEip1559Tx(txInfo) {
+  return (
+    Number(txInfo.type) === 2
+    || txInfo.maxFeePerGas !== undefined
+    || txInfo.maxPriorityFeePerGas !== undefined
+  );
+}
+
 async function useEthereumPrepareTx(txInfo, callRPC) {
   if (!txInfo.chainId) {
     txInfo.chainId = await callRPC({ method: 'eth_chainId' });
   }
-  if (!txInfo.gasPrice) {
+  if (!txInfo.gasPrice && !isEip1559Tx(txInfo)) {
     txInfo.gasPrice = MIN_GAS_PRICE;
   }
   if (!txInfo.nonce) {
@@ -86,7 +94,7 @@ async function useConfluxPrepareTx(txInfo, callRPC) {
       txInfo.storageLimit = storageCollateralized;
     }
   }
-  if (!txInfo.gasPrice) {
+  if (!txInfo.gasPrice && !isEip1559Tx(txInfo)) {
     txInfo.gasPrice = MIN_GAS_PRICE;
   }
   if (!txInfo.nonce) {

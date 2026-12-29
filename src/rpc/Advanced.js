@@ -1,6 +1,7 @@
 const Big = require('big.js');
 const CONST = require('../CONST');
 const format = require('../util/format');
+const { isDefined } = require('./txFee');
 
 class AdvancedRPCUtilities {
   constructor(conflux) {
@@ -66,9 +67,9 @@ class AdvancedRPCUtilities {
       throw new Error('Can not check balance without `from`');
     }
     options = this.conflux._formatCallTx(options);
-    const rawGasPrice = options.maxFeePerGas !== undefined && options.maxFeePerGas !== null
-      ? options.maxFeePerGas
-      : (options.gasPrice !== undefined && options.gasPrice !== null ? options.gasPrice : BigInt(1));
+    let rawGasPrice = BigInt(1);
+    if (isDefined(options.gasPrice)) rawGasPrice = options.gasPrice;
+    if (isDefined(options.maxFeePerGas)) rawGasPrice = options.maxFeePerGas;
     const gasPrice = format.bigInt(rawGasPrice);
     const txValue = format.bigInt(options.value || BigInt(0));
     const gasFee = gasPrice * estimateResult.gasLimit;

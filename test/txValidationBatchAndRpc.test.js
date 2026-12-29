@@ -4,7 +4,6 @@ const cfxFormat = require('../src/rpc/types/formatter');
 
 const TEST_PK = '0x0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
 const TESTNET_USER = 'cfxtest:aak2rra2njvd77ezwjvx04kkds9fzagfe6d5r8e957';
-const MAINNET_USER = format.address(TESTNET_USER, 1029);
 
 describe('Transaction signing, encoding, and RLP validation', () => {
   test('encode checks tx address networkId against chainId', () => {
@@ -95,17 +94,49 @@ describe('Transaction signing, encoding, and RLP validation', () => {
     ]);
     expect(() => Transaction.decodeLegacy(nonCanonical)).toThrow(/Non-canonical RLP integer encoding/);
   });
+
+  test('decode2930 rejects malformed accessList entries and failed re-sign preserves cached networkId', () => {
+    const badAccessList = rlp.encode([
+      [Buffer.alloc(0), Buffer.from([1]), Buffer.from([0x52, 0x08]), Buffer.alloc(0), Buffer.alloc(0), Buffer.alloc(0), Buffer.from([1]), Buffer.from([1]), Buffer.alloc(0), [[Buffer.alloc(20)]]],
+      Buffer.alloc(0),
+      Buffer.from([1]),
+      Buffer.from([1]),
+    ]);
+    expect(() => Transaction.decode2930(badAccessList)).toThrow(/Invalid RLP accessList entry/);
+
+    const tx = new Transaction({
+      nonce: 0,
+      gasPrice: 1,
+      gas: 21000,
+      to: format.address(TESTNET_USER, 8888),
+      value: 0,
+      storageLimit: 0,
+      epochHeight: 1,
+      chainId: 9999,
+    });
+    tx.sign(TEST_PK, 8888);
+    const originalRaw = tx.serialize();
+
+    // Failed re-sign with wrong network must not corrupt cached _networkId
+    expect(() => tx.sign(TEST_PK, 1)).toThrow(/belongs to network 8888/);
+    expect(tx.serialize()).toBe(originalRaw);
+
+    // Reconstructing with explicit networkId preserves serialize() and hash
+    const rebuilt = new Transaction({ ...tx, networkId: 8888 });
+    expect(rebuilt.serialize()).toBe(originalRaw);
+    expect(rebuilt.hash).toBe(tx.hash);
+  });
 });
 
 describe('Conflux & Advanced & CFX RPC fixes', () => {
   test('conflux.estimateGasAndCollateralAdvance delegates to this.advanced and supports maxFeePerGas', async () => {
     const conflux = new Conflux({ networkId: 1 });
     conflux.cfx.estimateGasAndCollateral = async () => ({
-      gasUsed: 21000n,
-      gasLimit: 21000n,
-      storageCollateralized: 0n,
+      gasUsed: BigInt(21000),
+      gasLimit: BigInt(21000),
+      storageCollateralized: BigInt(0),
     });
-    conflux.cfx.getBalance = async () => 1000000000000000000n;
+    conflux.cfx.getBalance = async () => BigInt('1000000000000000000');
     let checkedGasPrice;
     conflux.cfx.checkBalanceAgainstTransaction = async (_from, _to, _gas, gasPrice) => {
       checkedGasPrice = gasPrice;
@@ -115,15 +146,21 @@ describe('Conflux & Advanced & CFX RPC fixes', () => {
     const res = await conflux.estimateGasAndCollateralAdvance({
       from: TESTNET_USER,
       to: TESTNET_USER,
-      maxFeePerGas: 5000000000n,
+      maxFeePerGas: BigInt('5000000000'),
     });
-    expect(checkedGasPrice).toBe(5000000000n);
+    expect(checkedGasPrice).toBe(BigInt('5000000000'));
     expect(res.isBalanceEnough).toBe(true);
     expect(res.isBalanceEnoughForValueAndFee).toBe(true);
   });
 
-  test('cfx.populateTransaction and sendTransaction reject mismatched chainId vs conflux.networkId', async () => {
-    const conflux = new Conflux({ networkId: 1 });
+  test('conflux.sendTransaction, cfx.populateTransaction, and cfx.sendTransaction validate chainId against expected chainId', async () => {
+    const conflux = new Conflux({ networkId: 1, chainId: 1 });
+    await expect(conflux.sendTransaction({
+      from: TESTNET_USER,
+      to: TESTNET_USER,
+      chainId: 1029,
+    })).rejects.toThrow(/chainId.*does not match/);
+
     await expect(conflux.cfx.populateTransaction({
       from: TESTNET_USER,
       to: TESTNET_USER,
@@ -134,6 +171,23 @@ describe('Conflux & Advanced & CFX RPC fixes', () => {
       from: TESTNET_USER,
       to: TESTNET_USER,
       chainId: 1029,
+    })).rejects.toThrow(/chainId.*does not match/);
+
+    // Custom network where networkId !== chainId populated via updateNetworkId()
+    const custom = new Conflux();
+    custom.getStatus = jest.fn(async () => ({ networkId: 8888, chainId: 9999 }));
+    await custom.updateNetworkId();
+    custom.request = jest.fn(async () => '0xhash');
+    const addr8888 = format.address(TESTNET_USER, 8888);
+    await expect(custom.sendTransaction({
+      from: addr8888,
+      to: addr8888,
+      chainId: 9999,
+    })).resolves.toBe('0xhash');
+    await expect(custom.sendTransaction({
+      from: addr8888,
+      to: addr8888,
+      chainId: 8888,
     })).rejects.toThrow(/chainId.*does not match/);
   });
 
@@ -157,16 +211,30 @@ describe('Conflux & Advanced & CFX RPC fixes', () => {
 });
 
 describe('BatchRequester fixes', () => {
-  test('addTransaction clones txOption so reusing a mutable object does not corrupt earlier items', () => {
+  test('addTransaction clones txOption, binary data, and accessList storageKeys', () => {
     const conflux = new Conflux({ networkId: 1 });
     const batch = conflux.BatchRequest();
-    const reusable = { from: TESTNET_USER, to: TESTNET_USER, value: 1 };
+    const sharedData = Buffer.from([0x01, 0x02]);
+    const sharedKeys = [`0x${'0'.repeat(63)}1`];
+    const reusable = {
+      from: TESTNET_USER,
+      to: TESTNET_USER,
+      value: 1,
+      data: sharedData,
+      accessList: [{ address: TESTNET_USER, storageKeys: sharedKeys }],
+    };
     batch.addTransaction(reusable);
     reusable.value = 2;
+    sharedData[0] = 0xff;
+    sharedKeys.push(`0x${'0'.repeat(63)}2`);
     batch.addTransaction(reusable);
 
     expect(batch.requests[0].params[0].value).toBe(1);
+    expect(batch.requests[0].params[0].data).toBe('0x0102');
+    expect(batch.requests[0].params[0].accessList[0].storageKeys).toEqual([`0x${'0'.repeat(63)}1`]);
     expect(batch.requests[1].params[0].value).toBe(2);
+    expect(batch.requests[1].params[0].data).toBe('0xff02');
+    expect(batch.requests[1].params[0].accessList[0].storageKeys.length).toBe(2);
   });
 
   test('execute catches per-item decoder errors without losing already-sent tx hashes', async () => {
@@ -196,16 +264,16 @@ describe('BatchRequester fixes', () => {
   });
 
   test('_prepareTxCommonInfo respects conflux.defaultGasPrice for legacy transactions', async () => {
-    const conflux = new Conflux({ networkId: 1, defaultGasPrice: 123456n });
-    const gasPriceSpy = jest.fn(async () => 999999n);
+    const conflux = new Conflux({ networkId: 1, defaultGasPrice: BigInt(123456) });
+    const gasPriceSpy = jest.fn(async () => BigInt(999999));
     conflux.cfx.gasPrice = gasPriceSpy;
-    conflux.cfx.epochNumber = async () => 10n;
+    conflux.cfx.epochNumber = async () => BigInt(10);
 
     const batch = conflux.BatchRequest();
     batch.addTransaction({ from: TESTNET_USER, to: TESTNET_USER, type: 0 });
     await batch._prepareTxCommonInfo();
 
     expect(gasPriceSpy).not.toHaveBeenCalled();
-    expect(batch.requests[0].params[0].gasPrice).toBe(123456n);
+    expect(batch.requests[0].params[0].gasPrice).toBe(BigInt(123456));
   });
 });

@@ -2,7 +2,7 @@ const RPCError = require('../provider/RPCError');
 const Transaction = require('../Transaction');
 const CONST = require('../CONST');
 const format = require('../util/format');
-const { assertTxAddressNetwork } = require('../util/address');
+const { assertTxAddressNetwork, assertTxChainId } = require('../util/address');
 const {
   isDefined,
   normalizeTxType,
@@ -52,20 +52,27 @@ class BatchRequester {
   }
 
   addTransaction(txOption) {
-    const cloned = txOption && typeof txOption === 'object'
-      ? {
-        ...txOption,
-        ...(Array.isArray(txOption.accessList)
-          ? {
-            accessList: txOption.accessList.map(entry => {
-              if (Array.isArray(entry)) return entry.slice();
-              if (entry && typeof entry === 'object') return { ...entry };
-              return entry;
-            }),
-          }
-          : {}),
+    let cloned = txOption;
+    if (txOption && typeof txOption === 'object') {
+      cloned = { ...txOption };
+      if (Buffer.isBuffer(txOption.data) || txOption.data instanceof Uint8Array) {
+        cloned.data = format.hex(txOption.data);
       }
-      : txOption;
+      if (Array.isArray(txOption.accessList)) {
+        cloned.accessList = txOption.accessList.map(entry => {
+          if (Array.isArray(entry)) {
+            return [entry[0], Array.isArray(entry[1]) ? entry[1].slice() : entry[1]];
+          }
+          if (entry && typeof entry === 'object') {
+            return {
+              ...entry,
+              ...(Array.isArray(entry.storageKeys) ? { storageKeys: entry.storageKeys.slice() } : {}),
+            };
+          }
+          return entry;
+        });
+      }
+    }
     this.add({
       request: {
         method: SEND_TX_METHOD,
@@ -211,15 +218,7 @@ class BatchRequester {
       if (req.method === SEND_TX_METHOD && req.params[0]) {
         const tx = req.params[0];
         assertTxAddressNetwork(tx, this.conflux.networkId);
-        if (
-          tx.chainId !== undefined
-          && tx.chainId !== null
-          && this.conflux.networkId !== undefined
-          && this.conflux.networkId !== null
-          && Number(tx.chainId) !== Number(this.conflux.networkId)
-        ) {
-          throw new Error(`transaction chainId (${tx.chainId}) does not match current RPC networkId (${this.conflux.networkId})`);
-        }
+        assertTxChainId(tx, this.conflux._expectedChainId());
         const draft = { ...tx };
 
         if (!draft.chainId) {

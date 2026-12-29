@@ -1,7 +1,7 @@
 const CONST = require('./CONST');
 const { assert } = require('./util');
 const format = require('./util/format');
-const { assertTxAddressNetwork } = require('./util/address');
+const { assertTxAddressNetwork, assertTxChainId } = require('./util/address');
 const cfxFormat = require('./rpc/types/formatter');
 const providerFactory = require('./provider');
 const Wallet = require('./wallet');
@@ -64,6 +64,7 @@ class Conflux {
   constructor({
     defaultGasPrice,
     networkId,
+    chainId,
     useHexAddressInParameter = false,
     useVerboseAddress = false,
     ...rest
@@ -100,6 +101,9 @@ class Conflux {
     if (networkId) {
       this.networkId = networkId;
       this.wallet.setNetworkId(networkId);
+    }
+    if (chainId !== undefined && chainId !== null) {
+      this.chainId = chainId;
     }
 
     this.useHexAddressInParameter = useHexAddressInParameter;
@@ -255,11 +259,24 @@ class Conflux {
 
   // --------------------------------------------------------------------------
   /**
+   * @private
+   */
+  _expectedChainId() {
+    if (this.chainId !== undefined && this.chainId !== null) {
+      return this.chainId;
+    }
+    return undefined;
+  }
+
+  /**
    * Update conflux networkId from RPC
    */
   async updateNetworkId() {
-    const { networkId } = await this.getStatus();
+    const { networkId, chainId } = await this.getStatus();
     this.networkId = networkId;
+    if (chainId !== undefined && chainId !== null) {
+      this.chainId = chainId;
+    }
     this.wallet.setNetworkId(this.networkId);
   }
 
@@ -895,6 +912,7 @@ class Conflux {
    */
   async sendTransaction(options, password) {
     assertTxAddressNetwork(options, this.networkId);
+    assertTxChainId(options, this._expectedChainId());
 
     if (this.wallet.has(`${options.from}`)) {
       const rawTx = await this.cfx.populateAndSignTransaction(options);

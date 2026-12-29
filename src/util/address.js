@@ -177,8 +177,22 @@ function assertTxAddressNetwork(tx, networkId) {
   });
 }
 
+function assertTxChainId(tx, expectedChainId) {
+  if (
+    tx
+    && tx.chainId !== undefined
+    && tx.chainId !== null
+    && expectedChainId !== undefined
+    && expectedChainId !== null
+    && Number(tx.chainId) !== Number(expectedChainId)
+  ) {
+    throw new Error(`transaction chainId (${tx.chainId}) does not match expected chainId (${expectedChainId})`);
+  }
+}
+
 module.exports = {
   assertTxAddressNetwork,
+  assertTxChainId,
   encodeCfxAddress: encode,
   decodeCfxAddress: decode,
   ethChecksumAddress,

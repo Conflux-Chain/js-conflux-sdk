@@ -34,6 +34,24 @@ function assertRlpTxStructure(decoded, expectedInnerLen) {
   }
 }
 
+function assertRlpAccessList(accessList) {
+  if (!Array.isArray(accessList)) {
+    throw new Error('Invalid RLP field "accessList": expected list');
+  }
+  for (const entry of accessList) {
+    if (!Array.isArray(entry) || entry.length !== 2) {
+      throw new Error('Invalid RLP accessList entry: expected [address, storageKeys]');
+    }
+    const [address, storageKeys] = entry;
+    if (!Buffer.isBuffer(address)) {
+      throw new Error('Invalid RLP accessList address: expected Buffer');
+    }
+    if (!Array.isArray(storageKeys) || !storageKeys.every(Buffer.isBuffer)) {
+      throw new Error('Invalid RLP accessList storageKeys: expected list of Buffers');
+    }
+  }
+}
+
 class Transaction {
   /**
    * Decode rlp encoded raw transaction hex string
@@ -124,9 +142,7 @@ class Transaction {
     ] = decoded;
 
     assertCanonicalRlpUint(gasPrice, 'gasPrice');
-    if (!Array.isArray(accessList)) {
-      throw new Error('Invalid RLP field "accessList": expected list');
-    }
+    assertRlpAccessList(accessList);
     const formatedMeta = Transaction.formatTxMeta({ nonce, gas, to, value, storageLimit, epochHeight, chainId, data, r, s, v });
     const tx = new Transaction({
       type: TRANSACTION_TYPE_EIP2930,
@@ -150,9 +166,7 @@ class Transaction {
 
     assertCanonicalRlpUint(maxPriorityFeePerGas, 'maxPriorityFeePerGas');
     assertCanonicalRlpUint(maxFeePerGas, 'maxFeePerGas');
-    if (!Array.isArray(accessList)) {
-      throw new Error('Invalid RLP field "accessList": expected list');
-    }
+    assertRlpAccessList(accessList);
     const formatedMeta = Transaction.formatTxMeta({ nonce, gas, to, value, storageLimit, epochHeight, chainId, data, r, s, v });
 
     const tx = new Transaction({
@@ -207,6 +221,7 @@ class Transaction {
     accessList,
     maxPriorityFeePerGas,
     maxFeePerGas,
+    networkId,
   }) {
     this.type = type;
     this.from = from;
@@ -225,6 +240,9 @@ class Transaction {
     this.accessList = accessList ? new AccessList(accessList) : undefined;
     this.maxPriorityFeePerGas = maxPriorityFeePerGas;
     this.maxFeePerGas = maxFeePerGas;
+    if (networkId !== undefined && networkId !== null) {
+      Reflect.defineProperty(this, '_networkId', { value: networkId, configurable: true });
+    }
   }
 
   /**
@@ -257,7 +275,6 @@ class Transaction {
     }
     // the same network as the `from` address below
     const expectedNetworkId = networkId || this.chainId;
-    Reflect.defineProperty(this, '_networkId', { value: expectedNetworkId, configurable: true });
     assertTxAddressNetwork(this, expectedNetworkId);
     const privateKeyBuffer = format.hexBuffer(privateKey);
     const { r, s, v } = ecdsaSign(keccak256(this.encode(false, expectedNetworkId)), privateKeyBuffer);
@@ -266,7 +283,8 @@ class Transaction {
     this.v = v;
 
     const addressBuffer = privateKeyToAddress(privateKeyBuffer);
-    this.from = format.address(addressBuffer, networkId || this.chainId);
+    this.from = format.address(addressBuffer, expectedNetworkId);
+    Reflect.defineProperty(this, '_networkId', { value: expectedNetworkId, configurable: true });
 
     return this;
   }

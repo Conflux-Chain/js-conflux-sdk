@@ -476,16 +476,7 @@ class CFX extends RPCMethodFactory {
 
     // before the addresses are formatted, which removes or replaces their network prefix
     addressUtil.assertTxAddressNetwork(options, this.conflux.networkId);
-
-    if (
-      options.chainId !== undefined
-      && options.chainId !== null
-      && this.conflux.networkId !== undefined
-      && this.conflux.networkId !== null
-      && Number(options.chainId) !== Number(this.conflux.networkId)
-    ) {
-      throw new Error(`transaction chainId (${options.chainId}) does not match current RPC networkId (${this.conflux.networkId})`);
-    }
+    addressUtil.assertTxChainId(options, this.conflux._expectedChainId());
 
     options.from = this._formatAddress(options.from);
 
@@ -494,11 +485,18 @@ class CFX extends RPCMethodFactory {
     }
 
     if (options.chainId === undefined) {
+      options.chainId = this.conflux._expectedChainId();
+    }
+
+    if (options.chainId === undefined) {
       options.chainId = this.conflux.networkId;
     }
 
     if (options.chainId === undefined) {
       const status = await this.getStatus();
+      if (status && status.chainId !== undefined && status.chainId !== null) {
+        this.conflux.chainId = status.chainId;
+      }
       options.chainId = status.chainId;
     }
 
@@ -614,15 +612,7 @@ class CFX extends RPCMethodFactory {
    */
   async sendTransaction(options, ...extra) {
     addressUtil.assertTxAddressNetwork(options, this.conflux.networkId);
-    if (
-      options.chainId !== undefined
-      && options.chainId !== null
-      && this.conflux.networkId !== undefined
-      && this.conflux.networkId !== null
-      && Number(options.chainId) !== Number(this.conflux.networkId)
-    ) {
-      throw new Error(`transaction chainId (${options.chainId}) does not match current RPC networkId (${this.conflux.networkId})`);
-    }
+    addressUtil.assertTxChainId(options, this.conflux._expectedChainId());
 
     if (this.conflux.wallet.has(`${options.from}`)) {
       const rawTx = await this.populateAndSignTransaction(options);
