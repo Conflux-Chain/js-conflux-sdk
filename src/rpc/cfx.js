@@ -10,7 +10,9 @@ const Contract = require('../contract');
 const RPCTypes = require('./types/index');
 const {
   isDefined,
+  cloneTxOption,
   normalizeTxType,
+  normalizeEip1559GasPrice,
   validateFeeFields,
   populateEip1559Fees,
 } = require('./txFee');
@@ -313,11 +315,6 @@ class CFX extends RPCMethodFactory {
       }, */
       {
         method: 'cfx_getLogs',
-        beforeHook(options) {
-          if (options.blockHashes !== undefined && (options.fromEpoch !== undefined || options.toEpoch !== undefined)) {
-            throw new Error('OverrideError, do not use `blockHashes` with `fromEpoch` or `toEpoch`, cause only `blockHashes` will take effect');
-          }
-        },
         requestFormatters: [
           this.conflux._formatGetLogs.bind(this.conflux),
         ],
@@ -474,39 +471,37 @@ class CFX extends RPCMethodFactory {
       defaultGasPrice,
     } = this.conflux;
 
+    const tx = cloneTxOption(options);
+
     // before the addresses are formatted, which removes or replaces their network prefix
-    addressUtil.assertTxAddressNetwork(options, this.conflux.networkId);
+    addressUtil.assertTxAddressNetwork(tx, this.conflux.networkId);
+    const expectedChainId = await this.conflux._resolveExpectedChainId();
+    addressUtil.assertTxChainId(tx, expectedChainId);
 
-    options.from = this._formatAddress(options.from);
+    tx.from = this._formatAddress(tx.from);
 
-    if (options.nonce === undefined) {
-      options.nonce = await this.conflux.advanced.getNextUsableNonce(options.from);
+    if (tx.nonce === undefined) {
+      tx.nonce = await this.conflux.advanced.getNextUsableNonce(tx.from);
     }
 
-    if (options.chainId === undefined) {
-      options.chainId = this.conflux.networkId;
+    tx.chainId = expectedChainId;
+
+    if (tx.epochHeight === undefined) {
+      tx.epochHeight = await this.epochNumber();
     }
 
-    if (options.chainId === undefined) {
-      const status = await this.getStatus();
-      options.chainId = status.chainId;
-    }
-
-    if (options.epochHeight === undefined) {
-      options.epochHeight = await this.epochNumber();
-    }
-
-    normalizeTxType(options);
-    const { hasMaxFee, hasMaxPriority } = validateFeeFields(options);
+    normalizeTxType(tx);
+    normalizeEip1559GasPrice(tx);
+    const { hasMaxFee, hasMaxPriority } = validateFeeFields(tx);
 
     // auto detect transaction type
     let baseFeePerGas;
     let hasFetchedBaseFee = false;
     const getBaseFeePerGas = async () => {
       if (!hasFetchedBaseFee) {
-        const block = await this.getBlockByEpochNumber(options.epochHeight, false);
+        const block = await this.getBlockByEpochNumber(tx.epochHeight, false);
         if (!block) {
-          throw new Error(`Block not found for epoch ${options.epochHeight}`);
+          throw new Error(`Block not found for epoch ${tx.epochHeight}`);
         }
         baseFeePerGas = block.baseFeePerGas;
         hasFetchedBaseFee = true;
@@ -514,69 +509,73 @@ class CFX extends RPCMethodFactory {
       return baseFeePerGas;
     };
 
-    if (!isDefined(options.type)) {
+    if (!isDefined(tx.type)) {
       if (hasMaxFee || hasMaxPriority) {
-        options.type = CONST.TRANSACTION_TYPE_EIP1559;
+        tx.type = CONST.TRANSACTION_TYPE_EIP1559;
       } else {
         const detectedBaseFee = await getBaseFeePerGas();
-        const pre1559Type = options.accessList ? CONST.TRANSACTION_TYPE_EIP2930 : CONST.TRANSACTION_TYPE_LEGACY;
-        options.type = isDefined(detectedBaseFee) ? CONST.TRANSACTION_TYPE_EIP1559 : pre1559Type;
+        const pre1559Type = tx.accessList ? CONST.TRANSACTION_TYPE_EIP2930 : CONST.TRANSACTION_TYPE_LEGACY;
+        tx.type = isDefined(detectedBaseFee) ? CONST.TRANSACTION_TYPE_EIP1559 : pre1559Type;
       }
     }
 
-    if (options.gas === undefined || options.storageLimit === undefined) {
+    if (tx.type === CONST.TRANSACTION_TYPE_EIP1559) {
+      normalizeEip1559GasPrice(tx);
+      if (tx.gasPrice === null) {
+        delete tx.gasPrice;
+      }
+    }
+
+    if (tx.gas === undefined || tx.storageLimit === undefined) {
       let gas;
       let storageLimit;
 
-      const isToUser = options.to && addressUtil.isValidCfxAddress(options.to) && decodeCfxAddress(options.to).type === ADDRESS_TYPES.USER;
-      if (isToUser && !options.data && !options.accessList) {
+      const isToUser = tx.to && addressUtil.isValidCfxAddress(tx.to) && decodeCfxAddress(tx.to).type === ADDRESS_TYPES.USER;
+      if (isToUser && !tx.data && !tx.accessList) {
         gas = CONST.TRANSACTION_GAS;
         storageLimit = CONST.TRANSACTION_STORAGE_LIMIT;
       } else {
-        const { gasUsed, storageCollateralized } = await this.estimateGasAndCollateral(options);
+        const { gasUsed, storageCollateralized } = await this.estimateGasAndCollateral(tx);
         gas = gasUsed;
         storageLimit = storageCollateralized;
       }
 
-      if (options.gas === undefined) {
-        options.gas = gas;
+      if (tx.gas === undefined) {
+        tx.gas = gas;
       }
 
-      if (options.storageLimit === undefined) {
-        options.storageLimit = storageLimit;
+      if (tx.storageLimit === undefined) {
+        tx.storageLimit = storageLimit;
       }
     }
 
     // auto fill gasPrice
-    if (options.type === CONST.TRANSACTION_TYPE_LEGACY || options.type === CONST.TRANSACTION_TYPE_EIP2930) {
-      if (!isDefined(options.gasPrice)) {
+    if (tx.type === CONST.TRANSACTION_TYPE_LEGACY || tx.type === CONST.TRANSACTION_TYPE_EIP2930) {
+      if (!isDefined(tx.gasPrice)) {
         if (defaultGasPrice === undefined) {
           const gasPrice = await this.gasPrice();
-          options.gasPrice = Number(gasPrice) === 0 ? CONST.MIN_GAS_PRICE : gasPrice;
+          tx.gasPrice = Number(gasPrice) === 0 ? CONST.MIN_GAS_PRICE : gasPrice;
         } else {
-          options.gasPrice = defaultGasPrice;
+          tx.gasPrice = defaultGasPrice;
         }
       }
-      delete options.maxFeePerGas;
-      delete options.maxPriorityFeePerGas;
+      delete tx.maxFeePerGas;
+      delete tx.maxPriorityFeePerGas;
     }
     // auto fill maxPriorityFeePerGas and maxFeePerGas
-    if (options.type === CONST.TRANSACTION_TYPE_EIP1559) {
-      if (isDefined(options.gasPrice)) {
-        const fee = format.bigUInt(options.gasPrice);
-        options.maxFeePerGas = fee;
-        options.maxPriorityFeePerGas = fee;
-        delete options.gasPrice;
-      } else if (options.gasPrice === null) {
-        delete options.gasPrice;
-      }
-
-      await populateEip1559Fees(options, {
+    if (tx.type === CONST.TRANSACTION_TYPE_EIP1559) {
+      await populateEip1559Fees(tx, {
         getMaxPriorityFeePerGas: () => this.maxPriorityFeePerGas(),
         getBaseFeePerGas,
       });
     }
 
+    ['type', 'gasPrice', 'maxFeePerGas', 'maxPriorityFeePerGas'].forEach(field => {
+      if (!(field in tx)) {
+        delete options[field];
+      }
+    });
+    Object.assign(options, tx);
     return options;
   }
 
@@ -587,9 +586,10 @@ class CFX extends RPCMethodFactory {
    * @returns {Promise<string>} Hex encoded raw transaction
    */
   async populateAndSignTransaction(options) {
-    await this.populateTransaction(options);
-    const account = await this.conflux.wallet.get(`${options.from}`);
-    const signedTx = await account.signTransaction(options);
+    const tx = cloneTxOption(options);
+    await this.populateTransaction(tx);
+    const account = await this.conflux.wallet.get(`${tx.from}`);
+    const signedTx = await account.signTransaction(tx);
     return signedTx.serialize();
   }
 
@@ -603,17 +603,30 @@ class CFX extends RPCMethodFactory {
    * @return {Promise<string>} Transaction hash
    */
   async sendTransaction(options, ...extra) {
-    addressUtil.assertTxAddressNetwork(options, this.conflux.networkId);
+    const ctx = this.conflux._captureNetworkContext();
+    const txSnapshot = cloneTxOption(options);
+    addressUtil.assertTxAddressNetwork(txSnapshot, this.conflux.networkId);
 
-    if (this.conflux.wallet.has(`${options.from}`)) {
-      const rawTx = await this.populateAndSignTransaction(options);
+    if (this.conflux.wallet.has(`${txSnapshot.from}`)) {
+      const rawTx = await this.populateAndSignTransaction(txSnapshot);
+      this.conflux._assertNetworkContext(ctx, 'sendTransaction');
       return this.sendRawTransaction(rawTx);
     }
+
+    // Clients without configured networkId/chainId pass through without extra getStatus RPC
+    // (required by test/txAddressNetwork.test.js: "clients without networkId are not checked").
+    const expectedChainId = isDefined(this.conflux._expectedChainId()) || isDefined(this.conflux.networkId)
+      ? await this.conflux._resolveExpectedChainId()
+      : undefined;
+    this.conflux._assertNetworkContext(ctx, 'sendTransaction');
+    const txToSend = addressUtil.prepareTxChainId(txSnapshot, expectedChainId);
+    normalizeEip1559GasPrice(txToSend);
+    validateFeeFields(txToSend);
 
     return this.conflux.request({
       method: 'cfx_sendTransaction',
       params: [
-        this.conflux._formatCallTx(options),
+        this.conflux._formatCallTx(txToSend),
         ...extra,
       ],
     });

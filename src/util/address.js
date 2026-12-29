@@ -177,8 +177,71 @@ function assertTxAddressNetwork(tx, networkId) {
   });
 }
 
+function normalizeChainId(value) {
+  let id;
+  if (typeof value === 'bigint') {
+    if (value < BigInt(0)) {
+      throw new Error(`Invalid chainId: ${value}`);
+    }
+    id = value;
+  } else if (typeof value === 'number') {
+    if (!Number.isSafeInteger(value) || value < 0) {
+      throw new Error(`Invalid chainId: ${value}`);
+    }
+    id = BigInt(value);
+  } else if (Buffer.isBuffer(value) || value instanceof Uint8Array) {
+    const hex = Buffer.from(value).toString('hex');
+    id = hex.length === 0 ? BigInt(0) : BigInt(`0x${hex}`);
+  } else if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (/^(0x[0-9a-f]+|\d+)$/i.test(trimmed)) {
+      id = BigInt(trimmed);
+    } else {
+      throw new Error(`Invalid chainId: ${value}`);
+    }
+  } else {
+    throw new Error(`Invalid chainId: ${value}`);
+  }
+  if (id > BigInt(Number.MAX_SAFE_INTEGER)) {
+    throw new Error(`Invalid chainId: ${value}`);
+  }
+  return Number(id);
+}
+
+function assertTxChainId(tx, expectedChainId) {
+  if (tx && tx.chainId !== undefined && tx.chainId !== null) {
+    const actual = normalizeChainId(tx.chainId);
+    if (expectedChainId !== undefined && expectedChainId !== null) {
+      const expected = normalizeChainId(expectedChainId);
+      if (actual !== expected) {
+        throw new Error(`transaction chainId (${actual}) does not match expected chainId (${expected})`);
+      }
+    }
+  }
+}
+
+function prepareTxChainId(tx, expectedChainId) {
+  assertTxChainId(tx, expectedChainId);
+  if (!tx || typeof tx !== 'object') {
+    return tx;
+  }
+  if (tx.chainId === undefined || tx.chainId === null) {
+    if (expectedChainId !== undefined && expectedChainId !== null) {
+      return { ...tx, chainId: normalizeChainId(expectedChainId) };
+    }
+    return tx;
+  }
+  if (Buffer.isBuffer(tx.chainId) || tx.chainId instanceof Uint8Array) {
+    return { ...tx, chainId: normalizeChainId(tx.chainId) };
+  }
+  return tx;
+}
+
 module.exports = {
   assertTxAddressNetwork,
+  assertTxChainId,
+  normalizeChainId,
+  prepareTxChainId,
   encodeCfxAddress: encode,
   decodeCfxAddress: decode,
   ethChecksumAddress,

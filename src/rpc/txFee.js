@@ -1,8 +1,75 @@
 const CONST = require('../CONST');
 const format = require('../util/format');
+const JSBI = require('../util/jsbi');
+const { AccessListEntry } = require('../primitives/AccessList');
+const { normalizeChainId } = require('../util/address');
 
 // Double the base fee to allow for base fee increases before transaction inclusion.
 const BASE_FEE_MULTIPLIER = BigInt(2);
+
+function cloneBinary(value) {
+  if (Buffer.isBuffer(value) || value instanceof Uint8Array) {
+    return format.hex(value);
+  }
+  return value;
+}
+
+function cloneAddress(value) {
+  if (Buffer.isBuffer(value) || value instanceof Uint8Array) {
+    return format.hex(value);
+  }
+  if (value && typeof value === 'object' && typeof value.address === 'string') {
+    return String(value);
+  }
+  return value;
+}
+
+function cloneStorageKeys(keys) {
+  if (!Array.isArray(keys)) {
+    return keys;
+  }
+  return keys.map(cloneBinary);
+}
+
+function cloneTxOption(txOption) {
+  if (!txOption || typeof txOption !== 'object') {
+    return txOption;
+  }
+  const cloned = { ...txOption };
+  if (Object.hasOwn(cloned, 'data')) {
+    cloned.data = cloneBinary(cloned.data);
+  }
+  for (const field of ['from', 'to']) {
+    if (Object.hasOwn(cloned, field)) {
+      cloned[field] = cloneAddress(cloned[field]);
+    }
+  }
+  if (Buffer.isBuffer(txOption.chainId) || txOption.chainId instanceof Uint8Array) {
+    cloned.chainId = normalizeChainId(txOption.chainId);
+  }
+  if (Buffer.isBuffer(txOption.type) || txOption.type instanceof Uint8Array) {
+    cloned.type = format.uInt(txOption.type);
+  }
+  if (Array.isArray(txOption.accessList)) {
+    cloned.accessList = txOption.accessList.map(entry => {
+      if (entry instanceof AccessListEntry) {
+        return new AccessListEntry(entry.address, cloneStorageKeys(entry.storageKeys), entry.networkId);
+      }
+      if (Array.isArray(entry)) {
+        return [cloneAddress(entry[0]), cloneStorageKeys(entry[1])];
+      }
+      if (entry && typeof entry === 'object') {
+        return {
+          ...entry,
+          ...(entry.address !== undefined ? { address: cloneAddress(entry.address) } : {}),
+          ...(Array.isArray(entry.storageKeys) ? { storageKeys: cloneStorageKeys(entry.storageKeys) } : {}),
+        };
+      }
+      return entry;
+    });
+  }
+  return cloned;
+}
 
 function isDefined(value) {
   return value !== undefined && value !== null;
@@ -17,6 +84,21 @@ function normalizeTxType(tx) {
   return tx.type;
 }
 
+function normalizeEip1559GasPrice(tx) {
+  if (
+    isDefined(tx.type)
+    && format.uInt(tx.type) === CONST.TRANSACTION_TYPE_EIP1559
+    && isDefined(tx.gasPrice)
+    && !isDefined(tx.maxFeePerGas)
+    && !isDefined(tx.maxPriorityFeePerGas)
+  ) {
+    const fee = format.bigUInt(tx.gasPrice);
+    tx.maxFeePerGas = fee;
+    tx.maxPriorityFeePerGas = fee;
+    delete tx.gasPrice;
+  }
+}
+
 function validateFeeFields(tx) {
   const hasGasPrice = isDefined(tx.gasPrice);
   const hasMaxFee = isDefined(tx.maxFeePerGas);
@@ -26,6 +108,12 @@ function validateFeeFields(tx) {
   }
   if (isDefined(tx.type) && format.uInt(tx.type) !== CONST.TRANSACTION_TYPE_EIP1559 && (hasMaxFee || hasMaxPriority)) {
     throw new Error('`maxFeePerGas` and `maxPriorityFeePerGas` should not be set for non-EIP-1559 transaction');
+  }
+  if (isDefined(tx.type) && format.uInt(tx.type) === CONST.TRANSACTION_TYPE_EIP1559 && hasGasPrice) {
+    throw new Error('`gasPrice` should not be set for EIP-1559 transaction');
+  }
+  if (hasMaxFee && hasMaxPriority && JSBI.lessThan(format.bigUInt(tx.maxFeePerGas), format.bigUInt(tx.maxPriorityFeePerGas))) {
+    throw new Error('`maxFeePerGas` should not be less than `maxPriorityFeePerGas`');
   }
   return {
     hasGasPrice,
@@ -59,7 +147,7 @@ async function populateEip1559Fees(tx, { getMaxPriorityFeePerGas, getBaseFeePerG
     maxFeePerGas = maxPriorityFeePerGas + normalizedBaseFee * BASE_FEE_MULTIPLIER;
   }
 
-  if (maxFeePerGas < maxPriorityFeePerGas) {
+  if (JSBI.lessThan(maxFeePerGas, maxPriorityFeePerGas)) {
     throw new Error('`maxFeePerGas` should not be less than `maxPriorityFeePerGas`');
   }
 
@@ -69,7 +157,9 @@ async function populateEip1559Fees(tx, { getMaxPriorityFeePerGas, getBaseFeePerG
 
 module.exports = {
   isDefined,
+  cloneTxOption,
   normalizeTxType,
+  normalizeEip1559GasPrice,
   validateFeeFields,
   populateEip1559Fees,
 };

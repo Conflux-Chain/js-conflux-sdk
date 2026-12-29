@@ -1,7 +1,7 @@
 const CONST = require('./CONST');
 const { assert } = require('./util');
 const format = require('./util/format');
-const { assertTxAddressNetwork } = require('./util/address');
+const { assertTxChainId, normalizeChainId } = require('./util/address');
 const cfxFormat = require('./rpc/types/formatter');
 const providerFactory = require('./provider');
 const Wallet = require('./wallet');
@@ -64,6 +64,7 @@ class Conflux {
   constructor({
     defaultGasPrice,
     networkId,
+    chainId,
     useHexAddressInParameter = false,
     useVerboseAddress = false,
     ...rest
@@ -98,12 +99,19 @@ class Conflux {
     this.sendTransaction = this._decoratePendingTransaction(this.sendTransaction);
 
     if (networkId) {
+      this._configuredNetworkId = networkId;
       this.networkId = networkId;
       this.wallet.setNetworkId(networkId);
+    }
+    if (chainId !== undefined && chainId !== null) {
+      const normalizedChainId = normalizeChainId(chainId);
+      this._configuredChainId = normalizedChainId;
+      this.chainId = normalizedChainId;
     }
 
     this.useHexAddressInParameter = useHexAddressInParameter;
     this.useVerboseAddress = useVerboseAddress;
+    this._networkRefreshGen = 0;
 
     /**
      * pos RPC methods
@@ -255,12 +263,121 @@ class Conflux {
 
   // --------------------------------------------------------------------------
   /**
+   * @private
+   */
+  _expectedChainId() {
+    if (this._configuredChainId !== undefined && this._configuredChainId !== null) {
+      return this._configuredChainId;
+    }
+    if (
+      this.chainId !== undefined
+      && this.chainId !== null
+      && this._discoveredChainIdProvider === this.provider
+      && this._discoveredChainIdUrl === (this.provider && this.provider.url)
+    ) {
+      return this.chainId;
+    }
+    return undefined;
+  }
+
+  /**
+   * @private
+   */
+  _setDiscoveredChainId(chainId, provider = this.provider, url = provider && provider.url) {
+    this.chainId = normalizeChainId(chainId);
+    this._discoveredChainIdProvider = provider;
+    this._discoveredChainIdUrl = url;
+  }
+
+  /**
+   * @private
+   */
+  _captureNetworkContext() {
+    return {
+      provider: this.provider,
+      url: this.provider && this.provider.url,
+      gen: this._networkRefreshGen,
+    };
+  }
+
+  /**
+   * @private
+   */
+  _assertNetworkContext(ctx, operation = 'request') {
+    if (
+      this._networkRefreshGen !== ctx.gen
+      || this.provider !== ctx.provider
+      || (this.provider && this.provider.url) !== ctx.url
+    ) {
+      throw new Error(`Provider or network changed during ${operation}`);
+    }
+  }
+
+  /**
+   * @private
+   */
+  async _resolveExpectedChainId() {
+    const existing = this._expectedChainId();
+    if (existing !== undefined) {
+      return existing;
+    }
+    if (
+      this._configuredNetworkId === this.networkId
+      && (this._configuredNetworkId === CONST.MAINNET_ID || this._configuredNetworkId === CONST.TESTNET_ID)
+    ) {
+      return this._configuredNetworkId;
+    }
+    const ctx = this._captureNetworkContext();
+    const status = await this.getStatus();
+    this._assertNetworkContext(ctx, 'chainId discovery');
+    if (
+      this.networkId !== undefined
+      && this.networkId !== null
+      && status
+      && status.networkId !== undefined
+      && status.networkId !== null
+      && Number(status.networkId) !== Number(this.networkId)
+    ) {
+      throw new Error(`node networkId (${status.networkId}) does not match configured networkId (${this.networkId})`);
+    }
+    if (!status || status.chainId === undefined || status.chainId === null) {
+      throw new Error('Unable to determine chainId from node status');
+    }
+    this._setDiscoveredChainId(status.chainId, ctx.provider, ctx.url);
+    return this.chainId;
+  }
+
+  /**
    * Update conflux networkId from RPC
    */
   async updateNetworkId() {
-    const { networkId } = await this.getStatus();
-    this.networkId = networkId;
-    this.wallet.setNetworkId(this.networkId);
+    this._networkRefreshGen += 1;
+    const ctx = this._captureNetworkContext();
+    const refreshPromise = (async () => {
+      const { networkId, chainId } = await this.getStatus();
+      if (this.provider !== ctx.provider || (this.provider && this.provider.url) !== ctx.url) {
+        throw new Error('Provider changed during updateNetworkId');
+      }
+      if (ctx.gen !== this._networkRefreshGen) {
+        return this._latestNetworkRefresh;
+      }
+      if (this._configuredChainId !== undefined && chainId !== undefined && chainId !== null) {
+        assertTxChainId({ chainId }, this._configuredChainId);
+      }
+      const networkChanged = this.networkId !== undefined && this.networkId !== networkId;
+      this.networkId = networkId;
+      if (chainId !== undefined && chainId !== null) {
+        this._setDiscoveredChainId(chainId, ctx.provider, ctx.url);
+      } else if (networkChanged) {
+        this.chainId = this._configuredChainId;
+        this._discoveredChainIdProvider = undefined;
+        this._discoveredChainIdUrl = undefined;
+      }
+      this.wallet.setNetworkId(this.networkId);
+      return undefined;
+    })();
+    this._latestNetworkRefresh = refreshPromise;
+    return refreshPromise;
   }
 
   /**
@@ -894,19 +1011,9 @@ class Conflux {
    }
    */
   async sendTransaction(options, password) {
-    assertTxAddressNetwork(options, this.networkId);
-
-    if (this.wallet.has(`${options.from}`)) {
-      const rawTx = await this.cfx.populateAndSignTransaction(options);
-      return this.sendRawTransaction(rawTx);
-    }
-
-    const params = [this._formatCallTx(options)];
-    if (password) params.push(password);
-    return this.request({
-      method: 'cfx_sendTransaction',
-      params,
-    });
+    return password
+      ? this.cfx.sendTransaction(options, password)
+      : this.cfx.sendTransaction(options);
   }
 
   // ------------------------------ contract ----------------------------------

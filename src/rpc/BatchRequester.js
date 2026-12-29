@@ -2,9 +2,10 @@ const RPCError = require('../provider/RPCError');
 const Transaction = require('../Transaction');
 const CONST = require('../CONST');
 const format = require('../util/format');
-const { assertTxAddressNetwork } = require('../util/address');
+const { assertTxAddressNetwork, assertTxChainId } = require('../util/address');
 const {
   isDefined,
+  cloneTxOption,
   normalizeTxType,
   validateFeeFields,
   populateEip1559Fees,
@@ -52,10 +53,11 @@ class BatchRequester {
   }
 
   addTransaction(txOption) {
+    const cloned = cloneTxOption(txOption);
     this.add({
       request: {
         method: SEND_TX_METHOD,
-        params: [txOption],
+        params: [cloned],
       },
     });
   }
@@ -108,7 +110,11 @@ class BatchRequester {
       if (data instanceof RPCError) { // If is error direct return
         return data;
       }
-      return this.decoders[i](data);
+      try {
+        return this.decoders[i](data);
+      } catch (err) {
+        return err;
+      }
     });
   }
 
@@ -186,6 +192,7 @@ class BatchRequester {
     let needsGasPrice = false;
     let needsMaxPriorityFee = false;
 
+    // Validate all drafts locally before any RPC calls.
     // eslint-disable-next-line no-plusplus
     for (let i = 0; i < this.requests.length; i++) {
       const req = this.requests[i];
@@ -193,11 +200,8 @@ class BatchRequester {
       if (req.method === SEND_TX_METHOD && req.params[0]) {
         const tx = req.params[0];
         assertTxAddressNetwork(tx, this.conflux.networkId);
+        assertTxChainId(tx, undefined);
         const draft = { ...tx };
-
-        if (!draft.chainId) {
-          draft.chainId = this.conflux.networkId;
-        }
 
         if (!isDefined(draft.epochHeight)) {
           needsEpochHeight = true;
@@ -209,19 +213,25 @@ class BatchRequester {
         const isEip1559 = draft.type === CONST.TRANSACTION_TYPE_EIP1559
           || (!isDefined(draft.type) && (hasMaxFee || hasMaxPriority));
 
-        if (isEip1559 && hasGasPrice) {
-          throw new Error('`gasPrice` should not be set for EIP-1559 transaction');
-        }
-
         if (isEip1559) {
           if (!hasMaxPriority) {
             needsMaxPriorityFee = true;
           }
-        } else if (!hasGasPrice) {
+        } else if (!hasGasPrice && !isDefined(this.conflux.defaultGasPrice)) {
           needsGasPrice = true;
         }
 
         txEntries.push({ tx, draft, isEip1559, hasMaxFee });
+      }
+    }
+
+    if (txEntries.length > 0) {
+      const expectedChainId = await this.conflux._resolveExpectedChainId();
+      for (const { tx, draft } of txEntries) {
+        assertTxChainId(tx, expectedChainId);
+        if (!isDefined(draft.chainId)) {
+          draft.chainId = expectedChainId;
+        }
       }
     }
 
@@ -305,8 +315,12 @@ class BatchRequester {
           delete draft.maxPriorityFeePerGas;
         }
         if (!isDefined(draft.gasPrice)) {
-          // eslint-disable-next-line no-await-in-loop
-          draft.gasPrice = await getGasPrice();
+          if (isDefined(this.conflux.defaultGasPrice)) {
+            draft.gasPrice = this.conflux.defaultGasPrice;
+          } else {
+            // eslint-disable-next-line no-await-in-loop
+            draft.gasPrice = await getGasPrice();
+          }
         }
       }
     }
