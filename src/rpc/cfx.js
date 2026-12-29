@@ -489,16 +489,28 @@ class CFX extends RPCMethodFactory {
     }
 
     if (!isDefined(options.chainId)) {
-      options.chainId = this.conflux.networkId;
+      const isStandardNetwork = this.conflux.networkId === CONST.MAINNET_ID
+        || this.conflux.networkId === CONST.TESTNET_ID;
+      if (isStandardNetwork) {
+        options.chainId = this.conflux.networkId;
+      } else {
+        try {
+          const status = await this.getStatus();
+          if (status && isDefined(status.chainId)) {
+            this.conflux.chainId = addressUtil.normalizeChainId(status.chainId);
+            options.chainId = this.conflux.chainId;
+          }
+        } catch (err) {
+          if (!isDefined(this.conflux.networkId)) {
+            throw err;
+          }
+        }
+        if (!isDefined(options.chainId)) {
+          options.chainId = this.conflux.networkId;
+        }
+      }
     }
 
-    if (!isDefined(options.chainId)) {
-      const status = await this.getStatus();
-      if (status && status.chainId !== undefined && status.chainId !== null) {
-        this.conflux.chainId = addressUtil.normalizeChainId(status.chainId);
-      }
-      options.chainId = status.chainId;
-    }
     if (isDefined(options.chainId)) {
       options.chainId = addressUtil.normalizeChainId(options.chainId);
     }

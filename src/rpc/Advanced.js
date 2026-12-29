@@ -70,6 +70,13 @@ class AdvancedRPCUtilities {
     let rawGasPrice = BigInt(1);
     if (isDefined(options.gasPrice)) rawGasPrice = options.gasPrice;
     const normalizedType = isDefined(options.type) ? format.uInt(options.type) : undefined;
+    const getBaseFeePerGas = async () => {
+      let targetEpoch = 'latest_state';
+      if (isDefined(options.epochHeight)) targetEpoch = options.epochHeight;
+      if (isDefined(epochNumber)) targetEpoch = epochNumber;
+      const block = await this.conflux.cfx.getBlockByEpochNumber(targetEpoch, false);
+      return block && block.baseFeePerGas;
+    };
     if (isDefined(options.maxFeePerGas)) {
       rawGasPrice = options.maxFeePerGas;
     } else if (normalizedType === CONST.TRANSACTION_TYPE_EIP1559 || isDefined(options.maxPriorityFeePerGas)) {
@@ -79,15 +86,19 @@ class AdvancedRPCUtilities {
       }
       await populateEip1559Fees(feeDraft, {
         getMaxPriorityFeePerGas: () => this.conflux.cfx.maxPriorityFeePerGas(),
-        getBaseFeePerGas: async () => {
-          let targetEpoch = 'latest_state';
-          if (isDefined(options.epochHeight)) targetEpoch = options.epochHeight;
-          if (isDefined(epochNumber)) targetEpoch = epochNumber;
-          const block = await this.conflux.cfx.getBlockByEpochNumber(targetEpoch, false);
-          return block && block.baseFeePerGas;
-        },
+        getBaseFeePerGas,
       });
       rawGasPrice = feeDraft.maxFeePerGas;
+    } else if (!isDefined(normalizedType) && !isDefined(options.gasPrice)) {
+      const detectedBaseFee = await getBaseFeePerGas();
+      if (isDefined(detectedBaseFee)) {
+        const feeDraft = {};
+        await populateEip1559Fees(feeDraft, {
+          getMaxPriorityFeePerGas: () => this.conflux.cfx.maxPriorityFeePerGas(),
+          getBaseFeePerGas: () => Promise.resolve(detectedBaseFee),
+        });
+        rawGasPrice = feeDraft.maxFeePerGas;
+      }
     }
     const gasPrice = format.bigInt(rawGasPrice);
     const txValue = format.bigInt(options.value || BigInt(0));

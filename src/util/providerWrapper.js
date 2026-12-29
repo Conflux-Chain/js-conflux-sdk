@@ -99,7 +99,8 @@ function wrapEthereum(provider) {
     const txInfo = params[0];
     const routingTx = { ...txInfo };
     prepareAndValidateFees(routingTx);
-    if (isEip1559Tx(routingTx) && !isDefined(txInfo.storageLimit)) {
+    const hasConfluxFields = isDefined(txInfo.storageLimit) || isDefined(txInfo.epochHeight);
+    if (isEip1559Tx(routingTx) && !hasConfluxFields) {
       return originRequest(payload);
     }
     prepareAndValidateFees(txInfo);

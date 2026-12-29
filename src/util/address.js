@@ -206,17 +206,13 @@ function normalizeChainId(value) {
 }
 
 function assertTxChainId(tx, expectedChainId) {
-  if (
-    tx
-    && tx.chainId !== undefined
-    && tx.chainId !== null
-    && expectedChainId !== undefined
-    && expectedChainId !== null
-  ) {
+  if (tx && tx.chainId !== undefined && tx.chainId !== null) {
     const actual = normalizeChainId(tx.chainId);
-    const expected = normalizeChainId(expectedChainId);
-    if (actual !== expected) {
-      throw new Error(`transaction chainId (${actual}) does not match expected chainId (${expected})`);
+    if (expectedChainId !== undefined && expectedChainId !== null) {
+      const expected = normalizeChainId(expectedChainId);
+      if (actual !== expected) {
+        throw new Error(`transaction chainId (${actual}) does not match expected chainId (${expected})`);
+      }
     }
   }
 }
