@@ -58,6 +58,9 @@ function prepareAndValidateFees(txInfo) {
   normalizeNullFees(txInfo);
   normalizeTxType(txInfo);
   validateFeeFields(txInfo);
+  if (txInfo.type === TRANSACTION_TYPE_EIP1559 && isDefined(txInfo.gasPrice)) {
+    throw new Error('`gasPrice` should not be set for EIP-1559 transaction');
+  }
 }
 
 async function populateTxFees(txInfo, { getMaxPriorityFeePerGas, getBlock }) {
