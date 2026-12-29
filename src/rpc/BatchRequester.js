@@ -78,11 +78,13 @@ class BatchRequester {
    * @example await batchRequester.execute();
    */
   async execute() {
+    const ctx = this.conflux._captureNetworkContext();
     // prepare transaction nonce and sign it
     const _requests = [];
     await this._prepareTxCommonInfo();
     await this._prepareTxNonce();
     await this._prepareGasAndStorage();
+    this.conflux._assertNetworkContext(ctx, 'batch execute');
     // eslint-disable-next-line no-plusplus
     for (let i = 0; i < this.requests.length; i++) {
       const req = this.requests[i];
@@ -92,6 +94,7 @@ class BatchRequester {
           // sign transaction
           const from = req.params[0].from;
           const account = await this.conflux.wallet.get(`${from}`);
+          this.conflux._assertNetworkContext(ctx, 'batch execute');
           const signedTx = await account.signTransaction(req.params[0]);
           // change method to cfx_sendRawTransaction
           req.method = SEND_RAW_TX_METHOD;
@@ -104,6 +107,7 @@ class BatchRequester {
       _requests[i] = req;
     }
 
+    this.conflux._assertNetworkContext(ctx, 'batch execute');
     // decode response
     const results = await this.conflux.provider.batch(_requests);
     return results.map((data, i) => {

@@ -29,7 +29,7 @@ class CFX extends RPCMethodFactory {
     super.addMethods(this.methods());
     // decorate methods;
     this.sendRawTransaction = this._decoratePendingTransaction(this.sendRawTransaction);
-    this.sendTransaction = this._decoratePendingTransaction(this.sendTransaction);
+    this.sendTransaction = this._decoratePendingTransaction(this.sendTransaction, true);
     this.call = this._addRequestBuilderToCall();
     this.estimateGasAndCollateral = this._addRequestBuilderToEstimate();
   }
@@ -408,10 +408,13 @@ class CFX extends RPCMethodFactory {
     ];
   }
 
-  _decoratePendingTransaction(func) {
+  _decoratePendingTransaction(func, snapshotTx = false) {
     const cfx = this;
     return function (...args) {
-      return new PendingTransaction(cfx, func.bind(this), args);
+      const capturedArgs = snapshotTx && args[0] && typeof args[0] === 'object'
+        ? [cloneTxOption(args[0]), ...args.slice(1)]
+        : args;
+      return new PendingTransaction(cfx, func.bind(this), capturedArgs);
     };
   }
 
@@ -471,10 +474,15 @@ class CFX extends RPCMethodFactory {
       defaultGasPrice,
     } = this.conflux;
 
+    const ctx = this.conflux._captureNetworkContext();
     const tx = cloneTxOption(options);
 
     // before the addresses are formatted, which removes or replaces their network prefix
     addressUtil.assertTxAddressNetwork(tx, this.conflux.networkId);
+    normalizeTxType(tx);
+    normalizeEip1559GasPrice(tx);
+    const { hasMaxFee, hasMaxPriority } = validateFeeFields(tx);
+
     const expectedChainId = await this.conflux._resolveExpectedChainId();
     addressUtil.assertTxChainId(tx, expectedChainId);
 
@@ -489,10 +497,6 @@ class CFX extends RPCMethodFactory {
     if (tx.epochHeight === undefined) {
       tx.epochHeight = await this.epochNumber();
     }
-
-    normalizeTxType(tx);
-    normalizeEip1559GasPrice(tx);
-    const { hasMaxFee, hasMaxPriority } = validateFeeFields(tx);
 
     // auto detect transaction type
     let baseFeePerGas;
@@ -570,6 +574,8 @@ class CFX extends RPCMethodFactory {
       });
     }
 
+    this.conflux._assertNetworkContext(ctx, 'populateTransaction');
+
     ['type', 'gasPrice', 'maxFeePerGas', 'maxPriorityFeePerGas'].forEach(field => {
       if (!(field in tx)) {
         delete options[field];
@@ -586,10 +592,13 @@ class CFX extends RPCMethodFactory {
    * @returns {Promise<string>} Hex encoded raw transaction
    */
   async populateAndSignTransaction(options) {
+    const ctx = this.conflux._captureNetworkContext();
     const tx = cloneTxOption(options);
     await this.populateTransaction(tx);
+    this.conflux._assertNetworkContext(ctx, 'populateAndSignTransaction');
     const account = await this.conflux.wallet.get(`${tx.from}`);
     const signedTx = await account.signTransaction(tx);
+    this.conflux._assertNetworkContext(ctx, 'populateAndSignTransaction');
     return signedTx.serialize();
   }
 

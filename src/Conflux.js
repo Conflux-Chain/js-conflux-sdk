@@ -2,6 +2,7 @@ const CONST = require('./CONST');
 const { assert } = require('./util');
 const format = require('./util/format');
 const { assertTxChainId, normalizeChainId } = require('./util/address');
+const { cloneTxOption } = require('./rpc/txFee');
 const cfxFormat = require('./rpc/types/formatter');
 const providerFactory = require('./provider');
 const Wallet = require('./wallet');
@@ -96,7 +97,7 @@ class Conflux {
     this.defaultGasPrice = defaultGasPrice;
 
     this.sendRawTransaction = this._decoratePendingTransaction(this.sendRawTransaction);
-    this.sendTransaction = this._decoratePendingTransaction(this.sendTransaction);
+    this.sendTransaction = this._decoratePendingTransaction(this.sendTransaction, true);
 
     if (networkId) {
       this._configuredNetworkId = networkId;
@@ -112,6 +113,7 @@ class Conflux {
     this.useHexAddressInParameter = useHexAddressInParameter;
     this.useVerboseAddress = useVerboseAddress;
     this._networkRefreshGen = 0;
+    this._networkRefreshInFlight = 0;
 
     /**
      * pos RPC methods
@@ -159,10 +161,13 @@ class Conflux {
   /**
    * @private
    */
-  _decoratePendingTransaction(func) {
+  _decoratePendingTransaction(func, snapshotTx = false) {
     const conflux = this;
     return function (...args) {
-      return new PendingTransaction(conflux, func.bind(this), args);
+      const capturedArgs = snapshotTx && args[0] && typeof args[0] === 'object'
+        ? [cloneTxOption(args[0]), ...args.slice(1)]
+        : args;
+      return new PendingTransaction(conflux, func.bind(this), capturedArgs);
     };
   }
 
@@ -293,6 +298,9 @@ class Conflux {
    * @private
    */
   _captureNetworkContext() {
+    if (this._networkRefreshInFlight > 0) {
+      throw new Error('Cannot prepare or send transaction while updateNetworkId is in progress');
+    }
     return {
       provider: this.provider,
       url: this.provider && this.provider.url,
@@ -305,7 +313,8 @@ class Conflux {
    */
   _assertNetworkContext(ctx, operation = 'request') {
     if (
-      this._networkRefreshGen !== ctx.gen
+      this._networkRefreshInFlight > 0
+      || this._networkRefreshGen !== ctx.gen
       || this.provider !== ctx.provider
       || (this.provider && this.provider.url) !== ctx.url
     ) {
@@ -352,29 +361,37 @@ class Conflux {
    */
   async updateNetworkId() {
     this._networkRefreshGen += 1;
-    const ctx = this._captureNetworkContext();
+    const ctx = {
+      provider: this.provider,
+      url: this.provider && this.provider.url,
+      gen: this._networkRefreshGen,
+    };
+    this._networkRefreshInFlight += 1;
     const refreshPromise = (async () => {
-      const { networkId, chainId } = await this.getStatus();
-      if (this.provider !== ctx.provider || (this.provider && this.provider.url) !== ctx.url) {
-        throw new Error('Provider changed during updateNetworkId');
+      try {
+        const { networkId, chainId } = await this.getStatus();
+        if (this.provider !== ctx.provider || (this.provider && this.provider.url) !== ctx.url) {
+          throw new Error('Provider changed during updateNetworkId');
+        }
+        if (ctx.gen !== this._networkRefreshGen) {
+          return this._latestNetworkRefresh;
+        }
+        if (this._configuredChainId !== undefined && chainId !== undefined && chainId !== null) {
+          assertTxChainId({ chainId }, this._configuredChainId);
+        }
+        this.networkId = networkId;
+        if (chainId !== undefined && chainId !== null) {
+          this._setDiscoveredChainId(chainId, ctx.provider, ctx.url);
+        } else {
+          this.chainId = this._configuredChainId;
+          this._discoveredChainIdProvider = undefined;
+          this._discoveredChainIdUrl = undefined;
+        }
+        this.wallet.setNetworkId(this.networkId);
+        return undefined;
+      } finally {
+        this._networkRefreshInFlight -= 1;
       }
-      if (ctx.gen !== this._networkRefreshGen) {
-        return this._latestNetworkRefresh;
-      }
-      if (this._configuredChainId !== undefined && chainId !== undefined && chainId !== null) {
-        assertTxChainId({ chainId }, this._configuredChainId);
-      }
-      const networkChanged = this.networkId !== undefined && this.networkId !== networkId;
-      this.networkId = networkId;
-      if (chainId !== undefined && chainId !== null) {
-        this._setDiscoveredChainId(chainId, ctx.provider, ctx.url);
-      } else if (networkChanged) {
-        this.chainId = this._configuredChainId;
-        this._discoveredChainIdProvider = undefined;
-        this._discoveredChainIdUrl = undefined;
-      }
-      this.wallet.setNetworkId(this.networkId);
-      return undefined;
     })();
     this._latestNetworkRefresh = refreshPromise;
     return refreshPromise;
