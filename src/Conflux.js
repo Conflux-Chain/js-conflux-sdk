@@ -272,6 +272,7 @@ class Conflux {
       this.chainId !== undefined
       && this.chainId !== null
       && this._discoveredChainIdProvider === this.provider
+      && this._discoveredChainIdUrl === (this.provider && this.provider.url)
     ) {
       return this.chainId;
     }
@@ -281,9 +282,10 @@ class Conflux {
   /**
    * @private
    */
-  _setDiscoveredChainId(chainId, provider = this.provider) {
+  _setDiscoveredChainId(chainId, provider = this.provider, url = provider && provider.url) {
     this.chainId = normalizeChainId(chainId);
     this._discoveredChainIdProvider = provider;
+    this._discoveredChainIdUrl = url;
   }
 
   /**
@@ -294,18 +296,32 @@ class Conflux {
     if (existing !== undefined) {
       return existing;
     }
-    if (this._configuredNetworkId === CONST.MAINNET_ID || this._configuredNetworkId === CONST.TESTNET_ID) {
+    const currentUrl = this.provider && this.provider.url;
+    if (
+      this._configuredNetworkId === this.networkId
+      && (this._configuredNetworkId === CONST.MAINNET_ID || this._configuredNetworkId === CONST.TESTNET_ID)
+    ) {
       return this._configuredNetworkId;
     }
     const { provider } = this;
     const status = await this.getStatus();
-    if (this.provider !== provider) {
+    if (this.provider !== provider || (this.provider && this.provider.url) !== currentUrl) {
       throw new Error('Provider changed during chainId discovery');
+    }
+    if (
+      this.networkId !== undefined
+      && this.networkId !== null
+      && status
+      && status.networkId !== undefined
+      && status.networkId !== null
+      && Number(status.networkId) !== Number(this.networkId)
+    ) {
+      throw new Error(`node networkId (${status.networkId}) does not match configured networkId (${this.networkId})`);
     }
     if (!status || status.chainId === undefined || status.chainId === null) {
       throw new Error('Unable to determine chainId from node status');
     }
-    this._setDiscoveredChainId(status.chainId, provider);
+    this._setDiscoveredChainId(status.chainId, provider, currentUrl);
     return this.chainId;
   }
 
@@ -314,8 +330,9 @@ class Conflux {
    */
   async updateNetworkId() {
     const { provider } = this;
+    const currentUrl = provider && provider.url;
     const { networkId, chainId } = await this.getStatus();
-    if (this.provider !== provider) {
+    if (this.provider !== provider || (this.provider && this.provider.url) !== currentUrl) {
       throw new Error('Provider changed during updateNetworkId');
     }
     if (this._configuredChainId !== undefined && chainId !== undefined && chainId !== null) {
@@ -324,10 +341,11 @@ class Conflux {
     const networkChanged = this.networkId !== undefined && this.networkId !== networkId;
     this.networkId = networkId;
     if (chainId !== undefined && chainId !== null) {
-      this._setDiscoveredChainId(chainId, provider);
+      this._setDiscoveredChainId(chainId, provider, currentUrl);
     } else if (networkChanged) {
       this.chainId = this._configuredChainId;
       this._discoveredChainIdProvider = undefined;
+      this._discoveredChainIdUrl = undefined;
     }
     this.wallet.setNetworkId(this.networkId);
   }

@@ -81,7 +81,9 @@ class AdvancedRPCUtilities {
     let rawGasPrice;
     const normalizedType = isDefined(options.type) ? format.uInt(options.type) : undefined;
     const getBaseFeePerGas = async () => {
-      const targetEpoch = isDefined(epochNumber) ? epochNumber : 'latest_state';
+      let targetEpoch = CONST.EPOCH_NUMBER.LATEST_STATE;
+      if (isDefined(options.epochHeight)) targetEpoch = options.epochHeight;
+      if (isDefined(epochNumber)) targetEpoch = epochNumber;
       const block = await this.conflux.cfx.getBlockByEpochNumber(targetEpoch, false);
       if (!block) {
         throw new Error(`Block not found for epoch ${targetEpoch}`);

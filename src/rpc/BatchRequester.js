@@ -2,10 +2,10 @@ const RPCError = require('../provider/RPCError');
 const Transaction = require('../Transaction');
 const CONST = require('../CONST');
 const format = require('../util/format');
-const { AccessListEntry } = require('../primitives/AccessList');
-const { assertTxAddressNetwork, assertTxChainId, normalizeChainId } = require('../util/address');
+const { assertTxAddressNetwork, assertTxChainId } = require('../util/address');
 const {
   isDefined,
+  cloneTxOption,
   normalizeTxType,
   validateFeeFields,
   populateEip1559Fees,
@@ -14,20 +14,6 @@ const {
 const SEND_TX_METHOD = 'cfx_sendTransaction';
 const SEND_RAW_TX_METHOD = 'cfx_sendRawTransaction';
 const BASE_FEE_FETCH_CONCURRENCY = 8;
-
-function cloneBinary(value) {
-  if (Buffer.isBuffer(value) || value instanceof Uint8Array) {
-    return format.hex(value);
-  }
-  return value;
-}
-
-function cloneStorageKeys(keys) {
-  if (!Array.isArray(keys)) {
-    return keys;
-  }
-  return keys.map(cloneBinary);
-}
 
 class BatchRequester {
   /**
@@ -67,36 +53,7 @@ class BatchRequester {
   }
 
   addTransaction(txOption) {
-    let cloned = txOption;
-    if (txOption && typeof txOption === 'object') {
-      cloned = { ...txOption };
-      for (const field of ['data', 'from', 'to']) {
-        if (Object.hasOwn(cloned, field)) {
-          cloned[field] = cloneBinary(cloned[field]);
-        }
-      }
-      if (Buffer.isBuffer(txOption.chainId) || txOption.chainId instanceof Uint8Array) {
-        cloned.chainId = normalizeChainId(txOption.chainId);
-      }
-      if (Array.isArray(txOption.accessList)) {
-        cloned.accessList = txOption.accessList.map(entry => {
-          if (entry instanceof AccessListEntry) {
-            return new AccessListEntry(entry.address, cloneStorageKeys(entry.storageKeys), entry.networkId);
-          }
-          if (Array.isArray(entry)) {
-            return [cloneBinary(entry[0]), cloneStorageKeys(entry[1])];
-          }
-          if (entry && typeof entry === 'object') {
-            return {
-              ...entry,
-              ...(entry.address !== undefined ? { address: cloneBinary(entry.address) } : {}),
-              ...(Array.isArray(entry.storageKeys) ? { storageKeys: cloneStorageKeys(entry.storageKeys) } : {}),
-            };
-          }
-          return entry;
-        });
-      }
-    }
+    const cloned = cloneTxOption(txOption);
     this.add({
       request: {
         method: SEND_TX_METHOD,

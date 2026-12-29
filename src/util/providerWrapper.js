@@ -2,6 +2,7 @@ const Transaction = require('../Transaction');
 const { MIN_GAS_PRICE, TRANSACTION_TYPE_EIP1559 } = require('../CONST');
 const {
   isDefined,
+  cloneTxOption,
   normalizeTxType,
   validateFeeFields,
   populateEip1559Fees,
@@ -100,15 +101,7 @@ function hasConfluxPrefix(txInfo) {
       }
     }
   }
-  return addresses.some(addr => typeof addr === 'string' && hasNetworkPrefix(addr));
-}
-
-function cloneTxForSigning(txInfo) {
-  const copy = { ...txInfo };
-  if (Array.isArray(txInfo.accessList)) {
-    copy.accessList = txInfo.accessList.slice();
-  }
-  return copy;
+  return addresses.some(addr => isDefined(addr) && hasNetworkPrefix(String(addr)));
 }
 
 function wrapEthereum(provider) {
@@ -125,6 +118,7 @@ function wrapEthereum(provider) {
     const txInfo = params[0];
     const hasConfluxFields = isDefined(txInfo.storageLimit)
       || isDefined(txInfo.epochHeight)
+      || isDefined(txInfo.networkId)
       || hasConfluxPrefix(txInfo);
     const rawType = isDefined(txInfo.type) ? format.uInt(txInfo.type) : undefined;
     const isDynamicOrTypedEth = (rawType !== undefined && rawType >= TRANSACTION_TYPE_EIP1559)
@@ -133,7 +127,7 @@ function wrapEthereum(provider) {
     if (!hasConfluxFields && isDynamicOrTypedEth) {
       return originRequest(payload);
     }
-    const preparedTx = cloneTxForSigning(txInfo);
+    const preparedTx = cloneTxOption(txInfo);
     prepareAndValidateFees(preparedTx);
     if (!preparedTx.gas || !isDefined(preparedTx.storageLimit)) {
       throw new Error("'gas' and 'storageLimit' field is needed");
@@ -201,7 +195,7 @@ function wrapConflux(provider) {
     if (method !== 'cfx_sendTransaction') {
       return originRequest(method, ...params);
     }
-    let txInfo = cloneTxForSigning(params[0]);
+    let txInfo = cloneTxOption(params[0]);
     txInfo = await useConfluxPrepareTx(txInfo, originRequest);
     const rawTx = await signWithMetaMask(txInfo);
     return originRequest('cfx_sendRawTransaction', rawTx);
