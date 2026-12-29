@@ -2,7 +2,6 @@ const CONST = require('./CONST');
 const { assert } = require('./util');
 const format = require('./util/format');
 const { assertTxChainId, normalizeChainId } = require('./util/address');
-const { cloneTxOption } = require('./rpc/txFee');
 const cfxFormat = require('./rpc/types/formatter');
 const providerFactory = require('./provider');
 const Wallet = require('./wallet');
@@ -97,7 +96,6 @@ class Conflux {
     this.defaultGasPrice = defaultGasPrice;
 
     this.sendRawTransaction = this._decoratePendingTransaction(this.sendRawTransaction);
-    this.sendTransaction = this._decoratePendingTransaction(this.sendTransaction, true);
 
     if (networkId) {
       this._configuredNetworkId = networkId;
@@ -163,31 +161,10 @@ class Conflux {
   /**
    * @private
    */
-  _decoratePendingTransaction(func, snapshotTx = false) {
+  _decoratePendingTransaction(func) {
     const conflux = this;
     return function (...args) {
-      if (!snapshotTx) {
-        return new PendingTransaction(conflux, func.bind(this), args);
-      }
-      let ctx;
-      let captureError;
-      let capturedArgs = args;
-      try {
-        ctx = conflux._captureNetworkContext();
-        if (args[0] && typeof args[0] === 'object') {
-          capturedArgs = [cloneTxOption(args[0]), ...args.slice(1)];
-        }
-      } catch (err) {
-        captureError = err;
-      }
-      const bound = func.bind(this);
-      return new PendingTransaction(conflux, async (...callArgs) => {
-        if (captureError) {
-          throw captureError;
-        }
-        conflux._assertNetworkContext(ctx, 'sendTransaction');
-        return bound(...callArgs);
-      }, capturedArgs);
+      return new PendingTransaction(conflux, func.bind(this), args);
     };
   }
 
@@ -303,6 +280,17 @@ class Conflux {
       return this.chainId;
     }
     return undefined;
+  }
+
+  /**
+   * @private
+   */
+  _hasNetworkOrChainContext() {
+    return (
+      this._expectedChainId() !== undefined
+      || (this.networkId !== undefined && this.networkId !== null)
+      || this._discoveredChainIdProvider !== undefined
+    );
   }
 
   /**
@@ -1051,10 +1039,10 @@ class Conflux {
     "transactionHash": "0xb2ba6cca35f0af99a9601d09ee19c1949d8130312550e3f5413c520c6d828f88"
    }
    */
-  async sendTransaction(options, password) {
+  sendTransaction(options, password) {
     return password
-      ? this.cfx.sendTransaction(options, password)
-      : this.cfx.sendTransaction(options);
+      ? this.cfx._createPendingSendTransaction(this, options, password)
+      : this.cfx._createPendingSendTransaction(this, options);
   }
 
   // ------------------------------ contract ----------------------------------

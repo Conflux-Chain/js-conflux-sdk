@@ -183,8 +183,13 @@ function assertTxAddressNetwork(tx, networkId) {
 
 function normalizeChainId(value) {
   let id;
-  if (typeof value === 'bigint' || value instanceof JSBI) {
-    id = JSBI.BigInt(value);
+  if (typeof value === 'bigint') {
+    id = JSBI.BigInt(value.toString());
+    if (JSBI.lessThan(id, ZERO_CHAIN_ID)) {
+      throw new Error(`Invalid chainId: ${value}`);
+    }
+  } else if (value instanceof JSBI) {
+    id = value;
     if (JSBI.lessThan(id, ZERO_CHAIN_ID)) {
       throw new Error(`Invalid chainId: ${value}`);
     }
@@ -235,8 +240,9 @@ function prepareTxChainId(tx, expectedChainId) {
     }
     return tx;
   }
-  if (Buffer.isBuffer(tx.chainId) || tx.chainId instanceof Uint8Array) {
-    return { ...tx, chainId: normalizeChainId(tx.chainId) };
+  const normalized = normalizeChainId(tx.chainId);
+  if (normalized !== tx.chainId) {
+    return { ...tx, chainId: normalized };
   }
   return tx;
 }

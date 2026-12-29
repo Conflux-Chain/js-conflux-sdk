@@ -29,7 +29,7 @@ class CFX extends RPCMethodFactory {
     super.addMethods(this.methods());
     // decorate methods;
     this.sendRawTransaction = this._decoratePendingTransaction(this.sendRawTransaction);
-    this.sendTransaction = this._decoratePendingTransaction(this.sendTransaction, true);
+    this.sendTransaction = (options, ...extra) => this._createPendingSendTransaction(this, options, ...extra);
     this.call = this._addRequestBuilderToCall();
     this.estimateGasAndCollateral = this._addRequestBuilderToEstimate();
   }
@@ -408,32 +408,32 @@ class CFX extends RPCMethodFactory {
     ];
   }
 
-  _decoratePendingTransaction(func, snapshotTx = false) {
+  _decoratePendingTransaction(func) {
     const cfx = this;
     return function (...args) {
-      if (!snapshotTx) {
-        return new PendingTransaction(cfx, func.bind(this), args);
-      }
-      let ctx;
-      let captureError;
-      let capturedArgs = args;
-      try {
-        ctx = cfx.conflux._captureNetworkContext();
-        if (args[0] && typeof args[0] === 'object') {
-          capturedArgs = [cloneTxOption(args[0]), ...args.slice(1)];
-        }
-      } catch (err) {
-        captureError = err;
-      }
-      const bound = func.bind(this);
-      return new PendingTransaction(cfx, async (...callArgs) => {
-        if (captureError) {
-          throw captureError;
-        }
-        cfx.conflux._assertNetworkContext(ctx, 'sendTransaction');
-        return bound(...callArgs);
-      }, capturedArgs);
+      return new PendingTransaction(cfx, func.bind(this), args);
     };
+  }
+
+  _createPendingSendTransaction(pendingOwner, options, ...extra) {
+    let ctx;
+    let captureError;
+    let txSnapshot = options;
+    try {
+      ctx = this.conflux._captureNetworkContext();
+      if (options && typeof options === 'object') {
+        txSnapshot = cloneTxOption(options);
+      }
+    } catch (err) {
+      captureError = err;
+    }
+    return new PendingTransaction(pendingOwner, async () => {
+      if (captureError) {
+        throw captureError;
+      }
+      this.conflux._assertNetworkContext(ctx, 'sendTransaction');
+      return this._sendTransaction(txSnapshot, ctx, ...extra);
+    }, []);
   }
 
   _addRequestBuilderToCall() {
@@ -488,12 +488,22 @@ class CFX extends RPCMethodFactory {
    * @returns {Promise<TransactionMeta>} Polulated complete transaction
    */
   async populateTransaction(options) {
+    const ctx = this.conflux._captureNetworkContext();
+    const tx = cloneTxOption(options);
+    await this._populateTransaction(tx, ctx);
+    ['type', 'gasPrice', 'maxFeePerGas', 'maxPriorityFeePerGas'].forEach(field => {
+      if (!(field in tx)) {
+        delete options[field];
+      }
+    });
+    Object.assign(options, tx);
+    return options;
+  }
+
+  async _populateTransaction(tx, ctx) {
     const {
       defaultGasPrice,
     } = this.conflux;
-
-    const ctx = this.conflux._captureNetworkContext();
-    const tx = cloneTxOption(options);
 
     // before the addresses are formatted, which removes or replaces their network prefix
     addressUtil.assertTxAddressNetwork(tx, this.conflux.networkId);
@@ -593,14 +603,7 @@ class CFX extends RPCMethodFactory {
     }
 
     this.conflux._assertNetworkContext(ctx, 'populateTransaction');
-
-    ['type', 'gasPrice', 'maxFeePerGas', 'maxPriorityFeePerGas'].forEach(field => {
-      if (!(field in tx)) {
-        delete options[field];
-      }
-    });
-    Object.assign(options, tx);
-    return options;
+    return tx;
   }
 
   /**
@@ -612,7 +615,11 @@ class CFX extends RPCMethodFactory {
   async populateAndSignTransaction(options) {
     const ctx = this.conflux._captureNetworkContext();
     const tx = cloneTxOption(options);
-    await this.populateTransaction(tx);
+    return this._populateAndSignTransaction(tx, ctx);
+  }
+
+  async _populateAndSignTransaction(tx, ctx) {
+    await this._populateTransaction(tx, ctx);
     this.conflux._assertNetworkContext(ctx, 'populateAndSignTransaction');
     const account = await this.conflux.wallet.get(`${tx.from}`);
     this.conflux._assertNetworkContext(ctx, 'populateAndSignTransaction');
@@ -630,13 +637,11 @@ class CFX extends RPCMethodFactory {
    * @param {string} [password] Optional password to unlock account in fullnode
    * @return {Promise<string>} Transaction hash
    */
-  async sendTransaction(options, ...extra) {
-    const ctx = this.conflux._captureNetworkContext();
-    const txSnapshot = cloneTxOption(options);
+  async _sendTransaction(txSnapshot, ctx, ...extra) {
     addressUtil.assertTxAddressNetwork(txSnapshot, this.conflux.networkId);
 
     if (this.conflux.wallet.has(`${txSnapshot.from}`)) {
-      const rawTx = await this.populateAndSignTransaction(txSnapshot);
+      const rawTx = await this._populateAndSignTransaction(txSnapshot, ctx);
       this.conflux._assertNetworkContext(ctx, 'sendTransaction');
       return this.conflux.request({
         method: 'cfx_sendRawTransaction',
@@ -644,9 +649,9 @@ class CFX extends RPCMethodFactory {
       });
     }
 
-    // Clients without configured networkId/chainId pass through without extra getStatus RPC
+    // Clients without configured or discovered networkId/chainId pass through without extra getStatus RPC
     // (required by test/txAddressNetwork.test.js: "clients without networkId are not checked").
-    const expectedChainId = isDefined(this.conflux._expectedChainId()) || isDefined(this.conflux.networkId)
+    const expectedChainId = this.conflux._hasNetworkOrChainContext()
       ? await this.conflux._resolveExpectedChainId()
       : undefined;
     this.conflux._assertNetworkContext(ctx, 'sendTransaction');

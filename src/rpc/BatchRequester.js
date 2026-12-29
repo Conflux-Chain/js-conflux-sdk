@@ -50,6 +50,9 @@ class BatchRequester {
    * batchRequester.add(conflux.cfx.getBalance.request('cfxtest:aasm4c231py7j34fghntcfkdt2nm9xv1tu6jd3r1s7'));
    */
   add({ request, decoder = any => any }) {
+    if (this._executing) {
+      throw new Error('Cannot add requests to BatchRequester while execute() is in progress');
+    }
     this.requests.push(request);
     this.decoders.push(decoder);
   }
@@ -106,8 +109,8 @@ class BatchRequester {
 
       // prepare transaction nonce and sign it on execution-local copies
       const _requests = [];
-      await this._prepareTxCommonInfo(workingRequests);
-      await this._prepareTxNonce(workingRequests, nonceState);
+      const expectedChainId = await this._prepareTxCommonInfo(workingRequests);
+      await this._prepareTxNonce(workingRequests, nonceState, expectedChainId);
       await this._prepareGasAndStorage(workingRequests);
       if (ctx) {
         this.conflux._assertNetworkContext(ctx, 'batch execute');
@@ -161,13 +164,16 @@ class BatchRequester {
     }
   }
 
-  async _prepareTxNonce(requests = this.requests, nonceState = this) {
+  async _prepareTxNonce(requests = this.requests, nonceState = this, expectedChainId = undefined) {
     // eslint-disable-next-line no-plusplus
     for (let i = 0; i < requests.length; i++) {
       const req = requests[i];
 
       if (req.method === SEND_RAW_TX_METHOD) {
         const _tx = Transaction.decodeRaw(req.params[0]);
+        if (expectedChainId !== undefined) {
+          assertTxChainId(_tx, expectedChainId);
+        }
         this._markNonceUsed(_tx.from, _tx.nonce, nonceState);
       }
 
@@ -231,6 +237,7 @@ class BatchRequester {
     };
 
     const txEntries = [];
+    let hasRawTx = false;
     let needsEpochHeight = false;
     let needsGasPrice = false;
     let needsMaxPriorityFee = false;
@@ -239,6 +246,10 @@ class BatchRequester {
     // eslint-disable-next-line no-plusplus
     for (let i = 0; i < requests.length; i++) {
       const req = requests[i];
+
+      if (req.method === SEND_RAW_TX_METHOD && req.params[0]) {
+        hasRawTx = true;
+      }
 
       if (req.method === SEND_TX_METHOD && req.params[0]) {
         const tx = req.params[0];
@@ -268,8 +279,9 @@ class BatchRequester {
       }
     }
 
-    if (txEntries.length > 0) {
-      const expectedChainId = await this.conflux._resolveExpectedChainId();
+    let expectedChainId;
+    if (txEntries.length > 0 || (hasRawTx && this.conflux._hasNetworkOrChainContext())) {
+      expectedChainId = await this.conflux._resolveExpectedChainId();
       for (const { tx, draft } of txEntries) {
         assertTxChainId(tx, expectedChainId);
         draft.chainId = expectedChainId;
@@ -374,6 +386,8 @@ class BatchRequester {
       });
       Object.assign(tx, draft);
     }
+
+    return expectedChainId;
   }
 
   async _prepareGasAndStorage(requests = this.requests) {
