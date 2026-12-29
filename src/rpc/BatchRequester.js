@@ -235,6 +235,9 @@ class BatchRequester {
     let needsGasPrice = false;
     let needsMaxPriorityFee = false;
 
+    const hasTx = this.requests.some(req => req.method === SEND_TX_METHOD && req.params[0]);
+    const expectedChainId = hasTx ? await this.conflux._resolveExpectedChainId() : undefined;
+
     // eslint-disable-next-line no-plusplus
     for (let i = 0; i < this.requests.length; i++) {
       const req = this.requests[i];
@@ -242,12 +245,11 @@ class BatchRequester {
       if (req.method === SEND_TX_METHOD && req.params[0]) {
         const tx = req.params[0];
         assertTxAddressNetwork(tx, this.conflux.networkId);
-        const expectedChainId = this.conflux._expectedChainId();
         assertTxChainId(tx, expectedChainId);
         const draft = { ...tx };
 
         if (!isDefined(draft.chainId)) {
-          draft.chainId = isDefined(expectedChainId) ? expectedChainId : this.conflux.networkId;
+          draft.chainId = expectedChainId;
         }
 
         if (!isDefined(draft.epochHeight)) {

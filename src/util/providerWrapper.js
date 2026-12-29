@@ -97,10 +97,12 @@ function wrapEthereum(provider) {
       return originRequest(payload);
     }
     const txInfo = params[0];
-    const routingTx = { ...txInfo };
-    prepareAndValidateFees(routingTx);
     const hasConfluxFields = isDefined(txInfo.storageLimit) || isDefined(txInfo.epochHeight);
-    if (isEip1559Tx(routingTx) && !hasConfluxFields) {
+    const rawType = isDefined(txInfo.type) ? format.uInt(txInfo.type) : undefined;
+    const isDynamicOrTypedEth = (rawType !== undefined && rawType >= TRANSACTION_TYPE_EIP1559)
+      || isDefined(txInfo.maxFeePerGas)
+      || isDefined(txInfo.maxPriorityFeePerGas);
+    if (!hasConfluxFields && isDynamicOrTypedEth) {
       return originRequest(payload);
     }
     prepareAndValidateFees(txInfo);

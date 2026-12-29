@@ -67,16 +67,26 @@ class AdvancedRPCUtilities {
       throw new Error('Can not check balance without `from`');
     }
     options = this.conflux._formatCallTx(options);
-    let rawGasPrice = BigInt(1);
-    if (isDefined(options.gasPrice)) rawGasPrice = options.gasPrice;
+    let rawGasPrice;
     const normalizedType = isDefined(options.type) ? format.uInt(options.type) : undefined;
     const getBaseFeePerGas = async () => {
       let targetEpoch = 'latest_state';
       if (isDefined(options.epochHeight)) targetEpoch = options.epochHeight;
       if (isDefined(epochNumber)) targetEpoch = epochNumber;
       const block = await this.conflux.cfx.getBlockByEpochNumber(targetEpoch, false);
-      return block && block.baseFeePerGas;
+      if (!block) {
+        throw new Error(`Block not found for epoch ${targetEpoch}`);
+      }
+      return block.baseFeePerGas;
     };
+    const resolveLegacyGasPrice = async () => {
+      if (isDefined(this.conflux.defaultGasPrice)) {
+        return this.conflux.defaultGasPrice;
+      }
+      const rpcGasPrice = await this.conflux.cfx.gasPrice();
+      return Number(rpcGasPrice) === 0 ? CONST.MIN_GAS_PRICE : rpcGasPrice;
+    };
+
     if (isDefined(options.maxFeePerGas)) {
       rawGasPrice = options.maxFeePerGas;
     } else if (normalizedType === CONST.TRANSACTION_TYPE_EIP1559 || isDefined(options.maxPriorityFeePerGas)) {
@@ -89,7 +99,9 @@ class AdvancedRPCUtilities {
         getBaseFeePerGas,
       });
       rawGasPrice = feeDraft.maxFeePerGas;
-    } else if (!isDefined(normalizedType) && !isDefined(options.gasPrice)) {
+    } else if (isDefined(options.gasPrice)) {
+      rawGasPrice = options.gasPrice;
+    } else if (!isDefined(normalizedType)) {
       const detectedBaseFee = await getBaseFeePerGas();
       if (isDefined(detectedBaseFee)) {
         const feeDraft = {};
@@ -98,7 +110,11 @@ class AdvancedRPCUtilities {
           getBaseFeePerGas: () => Promise.resolve(detectedBaseFee),
         });
         rawGasPrice = feeDraft.maxFeePerGas;
+      } else {
+        rawGasPrice = await resolveLegacyGasPrice();
       }
+    } else {
+      rawGasPrice = await resolveLegacyGasPrice();
     }
     const gasPrice = format.bigInt(rawGasPrice);
     const txValue = format.bigInt(options.value || BigInt(0));

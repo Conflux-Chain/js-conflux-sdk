@@ -313,11 +313,6 @@ class CFX extends RPCMethodFactory {
       }, */
       {
         method: 'cfx_getLogs',
-        beforeHook(options) {
-          if (options.blockHashes !== undefined && (options.fromEpoch !== undefined || options.toEpoch !== undefined)) {
-            throw new Error('OverrideError, do not use `blockHashes` with `fromEpoch` or `toEpoch`, cause only `blockHashes` will take effect');
-          }
-        },
         requestFormatters: [
           this.conflux._formatGetLogs.bind(this.conflux),
         ],
@@ -476,7 +471,8 @@ class CFX extends RPCMethodFactory {
 
     // before the addresses are formatted, which removes or replaces their network prefix
     addressUtil.assertTxAddressNetwork(options, this.conflux.networkId);
-    addressUtil.assertTxChainId(options, this.conflux._expectedChainId());
+    const expectedChainId = await this.conflux._resolveExpectedChainId();
+    addressUtil.assertTxChainId(options, expectedChainId);
 
     options.from = this._formatAddress(options.from);
 
@@ -485,33 +481,8 @@ class CFX extends RPCMethodFactory {
     }
 
     if (!isDefined(options.chainId)) {
-      options.chainId = this.conflux._expectedChainId();
-    }
-
-    if (!isDefined(options.chainId)) {
-      const isStandardNetwork = this.conflux.networkId === CONST.MAINNET_ID
-        || this.conflux.networkId === CONST.TESTNET_ID;
-      if (isStandardNetwork) {
-        options.chainId = this.conflux.networkId;
-      } else {
-        try {
-          const status = await this.getStatus();
-          if (status && isDefined(status.chainId)) {
-            this.conflux.chainId = addressUtil.normalizeChainId(status.chainId);
-            options.chainId = this.conflux.chainId;
-          }
-        } catch (err) {
-          if (!isDefined(this.conflux.networkId)) {
-            throw err;
-          }
-        }
-        if (!isDefined(options.chainId)) {
-          options.chainId = this.conflux.networkId;
-        }
-      }
-    }
-
-    if (isDefined(options.chainId)) {
+      options.chainId = expectedChainId;
+    } else {
       options.chainId = addressUtil.normalizeChainId(options.chainId);
     }
 

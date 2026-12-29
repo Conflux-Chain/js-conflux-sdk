@@ -267,10 +267,41 @@ class Conflux {
     if (this._configuredChainId !== undefined && this._configuredChainId !== null) {
       return this._configuredChainId;
     }
-    if (this.chainId !== undefined && this.chainId !== null) {
+    if (
+      this.chainId !== undefined
+      && this.chainId !== null
+      && this._discoveredChainIdProvider === this.provider
+    ) {
       return this.chainId;
     }
     return undefined;
+  }
+
+  /**
+   * @private
+   */
+  _setDiscoveredChainId(chainId) {
+    this.chainId = normalizeChainId(chainId);
+    this._discoveredChainIdProvider = this.provider;
+  }
+
+  /**
+   * @private
+   */
+  async _resolveExpectedChainId() {
+    const existing = this._expectedChainId();
+    if (existing !== undefined) {
+      return existing;
+    }
+    if (this.networkId === CONST.MAINNET_ID || this.networkId === CONST.TESTNET_ID) {
+      return this.networkId;
+    }
+    const status = await this.getStatus();
+    if (!status || status.chainId === undefined || status.chainId === null) {
+      throw new Error('Unable to determine chainId from node status');
+    }
+    this._setDiscoveredChainId(status.chainId);
+    return this.chainId;
   }
 
   /**
@@ -284,9 +315,10 @@ class Conflux {
     const networkChanged = this.networkId !== undefined && this.networkId !== networkId;
     this.networkId = networkId;
     if (chainId !== undefined && chainId !== null) {
-      this.chainId = normalizeChainId(chainId);
+      this._setDiscoveredChainId(chainId);
     } else if (networkChanged) {
       this.chainId = this._configuredChainId;
+      this._discoveredChainIdProvider = undefined;
     }
     this.wallet.setNetworkId(this.networkId);
   }
@@ -1174,10 +1206,6 @@ class Conflux {
    ]
    */
   async getLogs(options) {
-    if (options.blockHashes !== undefined && (options.fromEpoch !== undefined || options.toEpoch !== undefined)) {
-      throw new Error('OverrideError, do not use `blockHashes` with `fromEpoch` or `toEpoch`, cause only `blockHashes` will take effect');
-    }
-
     const result = await this.request({ method: 'cfx_getLogs', params: [this._formatGetLogs(options)] });
 
     return cfxFormat.logs(result);

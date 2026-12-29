@@ -18,8 +18,7 @@ const cfxFormat = new Proxy(() => undefined, {
  */
 function validateGetLogsFilter(filter) {
   if (
-    filter
-    && filter.blockHashes !== undefined
+    filter.blockHashes !== undefined
     && filter.blockHashes !== null
     && (
       (filter.fromEpoch !== undefined && filter.fromEpoch !== null)
