@@ -192,9 +192,7 @@ class BatchRequester {
     let needsGasPrice = false;
     let needsMaxPriorityFee = false;
 
-    const hasTx = this.requests.some(req => req.method === SEND_TX_METHOD && req.params[0]);
-    const expectedChainId = hasTx ? await this.conflux._resolveExpectedChainId() : undefined;
-
+    // Validate all drafts locally before any RPC calls.
     // eslint-disable-next-line no-plusplus
     for (let i = 0; i < this.requests.length; i++) {
       const req = this.requests[i];
@@ -202,12 +200,8 @@ class BatchRequester {
       if (req.method === SEND_TX_METHOD && req.params[0]) {
         const tx = req.params[0];
         assertTxAddressNetwork(tx, this.conflux.networkId);
-        assertTxChainId(tx, expectedChainId);
+        assertTxChainId(tx, undefined);
         const draft = { ...tx };
-
-        if (!isDefined(draft.chainId)) {
-          draft.chainId = expectedChainId;
-        }
 
         if (!isDefined(draft.epochHeight)) {
           needsEpochHeight = true;
@@ -228,6 +222,16 @@ class BatchRequester {
         }
 
         txEntries.push({ tx, draft, isEip1559, hasMaxFee });
+      }
+    }
+
+    if (txEntries.length > 0) {
+      const expectedChainId = await this.conflux._resolveExpectedChainId();
+      for (const { tx, draft } of txEntries) {
+        assertTxChainId(tx, expectedChainId);
+        if (!isDefined(draft.chainId)) {
+          draft.chainId = expectedChainId;
+        }
       }
     }
 

@@ -111,6 +111,7 @@ class Conflux {
 
     this.useHexAddressInParameter = useHexAddressInParameter;
     this.useVerboseAddress = useVerboseAddress;
+    this._networkRefreshGen = 0;
 
     /**
      * pos RPC methods
@@ -304,8 +305,9 @@ class Conflux {
       return this._configuredNetworkId;
     }
     const { provider } = this;
+    const gen = this._networkRefreshGen;
     const status = await this.getStatus();
-    if (this.provider !== provider || (this.provider && this.provider.url) !== currentUrl) {
+    if (gen !== this._networkRefreshGen || this.provider !== provider || (this.provider && this.provider.url) !== currentUrl) {
       throw new Error('Provider changed during chainId discovery');
     }
     if (
@@ -329,11 +331,16 @@ class Conflux {
    * Update conflux networkId from RPC
    */
   async updateNetworkId() {
+    this._networkRefreshGen += 1;
+    const gen = this._networkRefreshGen;
     const { provider } = this;
     const currentUrl = provider && provider.url;
     const { networkId, chainId } = await this.getStatus();
     if (this.provider !== provider || (this.provider && this.provider.url) !== currentUrl) {
       throw new Error('Provider changed during updateNetworkId');
+    }
+    if (gen !== this._networkRefreshGen) {
+      return;
     }
     if (this._configuredChainId !== undefined && chainId !== undefined && chainId !== null) {
       assertTxChainId({ chainId }, this._configuredChainId);

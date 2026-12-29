@@ -10,6 +10,7 @@ const Contract = require('../contract');
 const RPCTypes = require('./types/index');
 const {
   isDefined,
+  cloneTxOption,
   normalizeTxType,
   normalizeEip1559GasPrice,
   validateFeeFields,
@@ -597,20 +598,21 @@ class CFX extends RPCMethodFactory {
    * @return {Promise<string>} Transaction hash
    */
   async sendTransaction(options, ...extra) {
-    addressUtil.assertTxAddressNetwork(options, this.conflux.networkId);
-
     if (this.conflux.wallet.has(`${options.from}`)) {
+      addressUtil.assertTxAddressNetwork(options, this.conflux.networkId);
       const rawTx = await this.populateAndSignTransaction(options);
       return this.sendRawTransaction(rawTx);
     }
+
+    const txSnapshot = cloneTxOption(options);
+    addressUtil.assertTxAddressNetwork(txSnapshot, this.conflux.networkId);
 
     // Clients without configured networkId/chainId pass through without extra getStatus RPC
     // (required by test/txAddressNetwork.test.js: "clients without networkId are not checked").
     const expectedChainId = isDefined(this.conflux._expectedChainId()) || isDefined(this.conflux.networkId)
       ? await this.conflux._resolveExpectedChainId()
       : undefined;
-    const preparedTx = addressUtil.prepareTxChainId(options, expectedChainId);
-    const txToSend = preparedTx === options ? { ...options } : preparedTx;
+    const txToSend = addressUtil.prepareTxChainId(txSnapshot, expectedChainId);
     normalizeEip1559GasPrice(txToSend);
     validateFeeFields(txToSend);
 

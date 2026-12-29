@@ -64,7 +64,7 @@ async function useEthereumPrepareTx(txInfo, callRPC) {
   if (!txInfo.chainId) {
     txInfo.chainId = await callRPC({ method: 'eth_chainId' });
   }
-  if (!txInfo.epochHeight) {
+  if (!isDefined(txInfo.epochHeight)) {
     txInfo.epochHeight = await callRPC({ method: 'eth_blockNumber', params: [] });
   }
   if (isEip1559Tx(txInfo)) {
@@ -79,7 +79,7 @@ async function useEthereumPrepareTx(txInfo, callRPC) {
         return block && block.baseFeePerGas;
       },
     });
-  } else if (!txInfo.gasPrice) {
+  } else if (!isDefined(txInfo.gasPrice)) {
     txInfo.gasPrice = MIN_GAS_PRICE;
   }
   if (!txInfo.nonce) {
@@ -163,7 +163,7 @@ async function useConfluxPrepareTx(txInfo, callRPC) {
       txInfo.storageLimit = storageCollateralized;
     }
   }
-  if (!txInfo.epochHeight) {
+  if (!isDefined(txInfo.epochHeight)) {
     txInfo.epochHeight = await callRPC('cfx_epochNumber');
   }
   prepareAndValidateFees(txInfo);
@@ -176,7 +176,7 @@ async function useConfluxPrepareTx(txInfo, callRPC) {
         return block && block.baseFeePerGas;
       },
     });
-  } else if (!txInfo.gasPrice) {
+  } else if (!isDefined(txInfo.gasPrice)) {
     txInfo.gasPrice = MIN_GAS_PRICE;
   }
   if (!txInfo.nonce) {

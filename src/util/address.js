@@ -202,7 +202,10 @@ function normalizeChainId(value) {
   } else {
     throw new Error(`Invalid chainId: ${value}`);
   }
-  return id <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(id) : id;
+  if (id > BigInt(Number.MAX_SAFE_INTEGER)) {
+    throw new Error(`Invalid chainId: ${value}`);
+  }
+  return Number(id);
 }
 
 function assertTxChainId(tx, expectedChainId) {
