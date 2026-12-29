@@ -12,8 +12,8 @@ const cfxFormat = new Proxy(() => undefined, {
  * @typedef {Object} LogFilter
  * @property {string|number} [fromEpoch] Search will be applied from this epoch number.
  * @property {string|number} [toEpoch] Search will be applied up until (and including) this epoch number.
- * @property {string|number|bigint|Buffer} [fromBlock] Search will be applied from this block number.
- * @property {string|number|bigint|Buffer} [toBlock] Search will be applied up until (and including) this block number.
+ * @property {string|number|bigint} [fromBlock] Search will be applied from this block number.
+ * @property {string|number|bigint} [toBlock] Search will be applied up until (and including) this block number.
  * @property {string[]} [blockHashes] Array of up to 128 block hashes that the search will be applied to. This will override from/to epoch fields if it's not null
  * @property {string[]|string} [address] Search contract addresses. If null, match all. If specified, log must be produced by one of these addresses.
  * @property {string[]} [topics] Search topics. Logs can have 4 topics: the function signature and up to 3 indexed event arguments. The elements of topics match the corresponding log topics. Example: ["0xA", null, ["0xB", "0xC"], null] matches logs with "0xA" as the 1st topic AND ("0xB" OR "0xC") as the 3rd topic. If null, match all.
