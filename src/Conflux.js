@@ -166,10 +166,28 @@ class Conflux {
   _decoratePendingTransaction(func, snapshotTx = false) {
     const conflux = this;
     return function (...args) {
-      const capturedArgs = snapshotTx && args[0] && typeof args[0] === 'object'
-        ? [cloneTxOption(args[0]), ...args.slice(1)]
-        : args;
-      return new PendingTransaction(conflux, func.bind(this), capturedArgs);
+      if (!snapshotTx) {
+        return new PendingTransaction(conflux, func.bind(this), args);
+      }
+      let ctx;
+      let captureError;
+      let capturedArgs = args;
+      try {
+        ctx = conflux._captureNetworkContext();
+        if (args[0] && typeof args[0] === 'object') {
+          capturedArgs = [cloneTxOption(args[0]), ...args.slice(1)];
+        }
+      } catch (err) {
+        captureError = err;
+      }
+      const bound = func.bind(this);
+      return new PendingTransaction(conflux, async (...callArgs) => {
+        if (captureError) {
+          throw captureError;
+        }
+        conflux._assertNetworkContext(ctx, 'sendTransaction');
+        return bound(...callArgs);
+      }, capturedArgs);
     };
   }
 

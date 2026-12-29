@@ -27,6 +27,8 @@ class BatchRequester {
     this.decoders = [];
     this.accountNextNonces = {};
     this.accountUsedNonces = {};
+    this._executing = false;
+    this._batchGen = 0;
   }
 
   /**
@@ -66,6 +68,7 @@ class BatchRequester {
    * Clear Batch requester's requests and decoders
    */
   clear() {
+    this._batchGen += 1;
     this.requests = [];
     this.decoders = [];
     this.accountNextNonces = {};
@@ -78,69 +81,84 @@ class BatchRequester {
    * @example await batchRequester.execute();
    */
   async execute() {
-    const hasTxRequests = this.requests.some(req => req.method === SEND_TX_METHOD && req.params[0]);
-    const ctx = hasTxRequests ? this.conflux._captureNetworkContext() : null;
-    const workingRequests = this.requests.map(req => (
-      req.method === SEND_TX_METHOD && req.params[0]
-        ? { ...req, params: [cloneTxOption(req.params[0]), ...req.params.slice(1)] }
-        : req
-    ));
-    const nonceState = {
-      accountNextNonces: { ...this.accountNextNonces },
-      accountUsedNonces: Object.fromEntries(
-        Object.entries(this.accountUsedNonces).map(([addr, used]) => [addr, { ...used }]),
-      ),
-    };
-
-    // prepare transaction nonce and sign it on execution-local copies
-    const _requests = [];
-    await this._prepareTxCommonInfo(workingRequests);
-    await this._prepareTxNonce(workingRequests, nonceState);
-    await this._prepareGasAndStorage(workingRequests);
-    if (ctx) {
-      this.conflux._assertNetworkContext(ctx, 'batch execute');
+    if (this._executing) {
+      throw new Error('BatchRequester.execute() is already in progress');
     }
-    // eslint-disable-next-line no-plusplus
-    for (let i = 0; i < workingRequests.length; i++) {
-      const req = workingRequests[i];
+    this._executing = true;
+    try {
+      const startGen = this._batchGen;
+      const decoders = this.decoders.slice();
+      const hasTxRequests = this.requests.some(req => (
+        (req.method === SEND_TX_METHOD || req.method === SEND_RAW_TX_METHOD) && req.params[0]
+      ));
+      const ctx = hasTxRequests ? this.conflux._captureNetworkContext() : null;
+      const workingRequests = this.requests.map(req => (
+        req.method === SEND_TX_METHOD && req.params[0]
+          ? { ...req, params: [cloneTxOption(req.params[0]), ...req.params.slice(1)] }
+          : req
+      ));
+      const nonceState = {
+        accountNextNonces: { ...this.accountNextNonces },
+        accountUsedNonces: Object.fromEntries(
+          Object.entries(this.accountUsedNonces).map(([addr, used]) => [addr, { ...used }]),
+        ),
+      };
 
-      if (req.method === SEND_TX_METHOD && req.params[0]) {
-        if (req.params[0].from && this.conflux.wallet.has(req.params[0].from)) {
-          // sign transaction
-          const from = req.params[0].from;
-          const account = await this.conflux.wallet.get(`${from}`);
-          if (ctx) {
-            this.conflux._assertNetworkContext(ctx, 'batch execute');
+      // prepare transaction nonce and sign it on execution-local copies
+      const _requests = [];
+      await this._prepareTxCommonInfo(workingRequests);
+      await this._prepareTxNonce(workingRequests, nonceState);
+      await this._prepareGasAndStorage(workingRequests);
+      if (ctx) {
+        this.conflux._assertNetworkContext(ctx, 'batch execute');
+      }
+      // eslint-disable-next-line no-plusplus
+      for (let i = 0; i < workingRequests.length; i++) {
+        const req = workingRequests[i];
+
+        if (req.method === SEND_TX_METHOD && req.params[0]) {
+          if (req.params[0].from && this.conflux.wallet.has(req.params[0].from)) {
+            // sign transaction
+            const from = req.params[0].from;
+            const account = await this.conflux.wallet.get(`${from}`);
+            if (ctx) {
+              this.conflux._assertNetworkContext(ctx, 'batch execute');
+            }
+            const signedTx = await account.signTransaction(req.params[0]);
+            // change method to cfx_sendRawTransaction
+            req.method = SEND_RAW_TX_METHOD;
+            req.params = [signedTx.serialize()];
+          } else {
+            req.params[0] = this.conflux._formatCallTx(req.params[0]);
           }
-          const signedTx = await account.signTransaction(req.params[0]);
-          // change method to cfx_sendRawTransaction
-          req.method = SEND_RAW_TX_METHOD;
-          req.params = [signedTx.serialize()];
-        } else {
-          req.params[0] = this.conflux._formatCallTx(req.params[0]);
         }
+
+        _requests[i] = req;
       }
 
-      _requests[i] = req;
-    }
-
-    if (ctx) {
-      this.conflux._assertNetworkContext(ctx, 'batch execute');
-    }
-    this.accountNextNonces = nonceState.accountNextNonces;
-    this.accountUsedNonces = nonceState.accountUsedNonces;
-    // decode response
-    const results = await this.conflux.provider.batch(_requests);
-    return results.map((data, i) => {
-      if (data instanceof RPCError) { // If is error direct return
-        return data;
+      if (ctx) {
+        this.conflux._assertNetworkContext(ctx, 'batch execute');
       }
-      try {
-        return this.decoders[i](data);
-      } catch (err) {
-        return err;
+      if (this._batchGen === startGen) {
+        this.requests = _requests;
+        this.accountNextNonces = nonceState.accountNextNonces;
+        this.accountUsedNonces = nonceState.accountUsedNonces;
       }
-    });
+      // decode response
+      const results = await this.conflux.provider.batch(_requests);
+      return results.map((data, i) => {
+        if (data instanceof RPCError) { // If is error direct return
+          return data;
+        }
+        try {
+          return decoders[i](data);
+        } catch (err) {
+          return err;
+        }
+      });
+    } finally {
+      this._executing = false;
+    }
   }
 
   async _prepareTxNonce(requests = this.requests, nonceState = this) {
@@ -254,9 +272,7 @@ class BatchRequester {
       const expectedChainId = await this.conflux._resolveExpectedChainId();
       for (const { tx, draft } of txEntries) {
         assertTxChainId(tx, expectedChainId);
-        if (!isDefined(draft.chainId)) {
-          draft.chainId = expectedChainId;
-        }
+        draft.chainId = expectedChainId;
       }
     }
 

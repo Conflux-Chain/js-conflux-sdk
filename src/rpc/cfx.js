@@ -411,10 +411,28 @@ class CFX extends RPCMethodFactory {
   _decoratePendingTransaction(func, snapshotTx = false) {
     const cfx = this;
     return function (...args) {
-      const capturedArgs = snapshotTx && args[0] && typeof args[0] === 'object'
-        ? [cloneTxOption(args[0]), ...args.slice(1)]
-        : args;
-      return new PendingTransaction(cfx, func.bind(this), capturedArgs);
+      if (!snapshotTx) {
+        return new PendingTransaction(cfx, func.bind(this), args);
+      }
+      let ctx;
+      let captureError;
+      let capturedArgs = args;
+      try {
+        ctx = cfx.conflux._captureNetworkContext();
+        if (args[0] && typeof args[0] === 'object') {
+          capturedArgs = [cloneTxOption(args[0]), ...args.slice(1)];
+        }
+      } catch (err) {
+        captureError = err;
+      }
+      const bound = func.bind(this);
+      return new PendingTransaction(cfx, async (...callArgs) => {
+        if (captureError) {
+          throw captureError;
+        }
+        cfx.conflux._assertNetworkContext(ctx, 'sendTransaction');
+        return bound(...callArgs);
+      }, capturedArgs);
     };
   }
 

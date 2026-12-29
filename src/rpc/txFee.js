@@ -15,6 +15,8 @@ const QUANTITY_FIELDS = [
   'value',
   'storageLimit',
   'epochHeight',
+  'chainId',
+  'type',
 ];
 
 function cloneBinary(value) {
@@ -56,28 +58,18 @@ function cloneTxOption(txOption) {
     return txOption;
   }
   const cloned = { ...txOption };
-  if (Object.hasOwn(cloned, 'data')) {
+  if (Object.prototype.hasOwnProperty.call(cloned, 'data')) {
     cloned.data = cloneBinary(cloned.data);
   }
   for (const field of ['from', 'to']) {
-    if (Object.hasOwn(cloned, field)) {
+    if (Object.prototype.hasOwnProperty.call(cloned, field)) {
       cloned[field] = cloneAddress(cloned[field]);
     }
   }
   for (const field of QUANTITY_FIELDS) {
-    if (Object.hasOwn(cloned, field)) {
+    if (Object.prototype.hasOwnProperty.call(cloned, field)) {
       cloned[field] = cloneQuantity(cloned[field]);
     }
-  }
-  if (Buffer.isBuffer(txOption.chainId) || txOption.chainId instanceof Uint8Array) {
-    cloned.chainId = Buffer.from(txOption.chainId);
-  } else if (txOption.chainId && typeof txOption.chainId === 'object' && typeof txOption.chainId.toString === 'function') {
-    cloned.chainId = txOption.chainId.toString();
-  }
-  if (Buffer.isBuffer(txOption.type) || txOption.type instanceof Uint8Array) {
-    cloned.type = Buffer.from(txOption.type);
-  } else if (txOption.type && typeof txOption.type === 'object' && typeof txOption.type.toString === 'function') {
-    cloned.type = txOption.type.toString();
   }
   if (Array.isArray(txOption.accessList)) {
     cloned.accessList = txOption.accessList.map(entry => {

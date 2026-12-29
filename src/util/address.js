@@ -13,6 +13,10 @@ const {
 } = require('@conflux-dev/conflux-address-js');
 const { checksumAddress, keccak256 } = require('./sign');
 const { ADDRESS_TYPES } = require('../CONST');
+const JSBI = require('./jsbi');
+
+const ZERO_CHAIN_ID = JSBI.BigInt(0);
+const MAX_SAFE_CHAIN_ID = JSBI.BigInt(Number.MAX_SAFE_INTEGER);
 
 /**
  * encode hex40 address to base32 address
@@ -179,33 +183,33 @@ function assertTxAddressNetwork(tx, networkId) {
 
 function normalizeChainId(value) {
   let id;
-  if (typeof value === 'bigint') {
-    if (value < BigInt(0)) {
+  if (typeof value === 'bigint' || value instanceof JSBI) {
+    id = JSBI.BigInt(value);
+    if (JSBI.lessThan(id, ZERO_CHAIN_ID)) {
       throw new Error(`Invalid chainId: ${value}`);
     }
-    id = value;
   } else if (typeof value === 'number') {
     if (!Number.isSafeInteger(value) || value < 0) {
       throw new Error(`Invalid chainId: ${value}`);
     }
-    id = BigInt(value);
+    id = JSBI.BigInt(value);
   } else if (Buffer.isBuffer(value) || value instanceof Uint8Array) {
     const hex = Buffer.from(value).toString('hex');
-    id = hex.length === 0 ? BigInt(0) : BigInt(`0x${hex}`);
+    id = hex.length === 0 ? ZERO_CHAIN_ID : JSBI.BigInt(`0x${hex}`);
   } else if (typeof value === 'string') {
     const trimmed = value.trim();
     if (/^(0x[0-9a-f]+|\d+)$/i.test(trimmed)) {
-      id = BigInt(trimmed);
+      id = JSBI.BigInt(trimmed);
     } else {
       throw new Error(`Invalid chainId: ${value}`);
     }
   } else {
     throw new Error(`Invalid chainId: ${value}`);
   }
-  if (id > BigInt(Number.MAX_SAFE_INTEGER)) {
+  if (JSBI.greaterThan(id, MAX_SAFE_CHAIN_ID)) {
     throw new Error(`Invalid chainId: ${value}`);
   }
-  return Number(id);
+  return JSBI.toNumber(id);
 }
 
 function assertTxChainId(tx, expectedChainId) {
