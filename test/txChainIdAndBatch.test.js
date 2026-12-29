@@ -74,10 +74,11 @@ describe('BatchRequester fixes', () => {
     const keyBuf = Buffer.alloc(32, 0x11);
     const sharedKeys = [keyBuf];
     const entry = new AccessListEntry(format.address(TESTNET_USER, 1029), [Buffer.alloc(32, 0x22)]);
+    const mutableValue = { n: 100, toString() { return String(this.n); } };
     const reusable = {
       from: TESTNET_USER,
       to: toBuf,
-      value: 1,
+      value: mutableValue,
       data: sharedData,
       accessList: [
         { address: toBuf, storageKeys: sharedKeys },
@@ -85,6 +86,7 @@ describe('BatchRequester fixes', () => {
       ],
     };
     batch.addTransaction(reusable);
+    mutableValue.n = 999;
     reusable.value = 2;
     sharedData[0] = 0xff;
     toBuf[0] = 0xfe;
@@ -92,7 +94,7 @@ describe('BatchRequester fixes', () => {
     sharedKeys.push(`0x${'0'.repeat(63)}2`);
     batch.addTransaction(reusable);
 
-    expect(batch.requests[0].params[0].value).toBe(1);
+    expect(batch.requests[0].params[0].value).toBe('100');
     expect(batch.requests[0].params[0].to).toBe(`0x${'10'.repeat(20)}`);
     expect(batch.requests[0].params[0].data).toBe('0x0102');
     expect(batch.requests[0].params[0].accessList[0].address).toBe(`0x${'10'.repeat(20)}`);

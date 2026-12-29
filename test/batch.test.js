@@ -278,6 +278,7 @@ describe('BatchRequester EIP-1559 fee handling', () => {
       networkId: 1,
     });
     const mockAccount = mockConflux.wallet.addPrivateKey('0x7d2fb0bafa614aa26c1776b7dc2f79e1d0598aeaf57c6e526c35e9e427ac823f');
+    jest.spyOn(mockConflux, 'getStatus').mockResolvedValue({ networkId: 1, chainId: 1 });
     jest.spyOn(mockConflux.cfx, 'epochNumber').mockResolvedValue(100);
     jest.spyOn(mockConflux.cfx, 'gasPrice').mockResolvedValue(NETWORK_GAS_PRICE);
     jest.spyOn(mockConflux.cfx, 'maxPriorityFeePerGas').mockResolvedValue(PRIORITY_FEE);
@@ -800,6 +801,7 @@ describe('BatchRequester local signing parameter stripping', () => {
       },
     });
     const mockAccount = mockConflux.wallet.addPrivateKey('0x7d2fb0bafa614aa26c1776b7dc2f79e1d0598aeaf57c6e526c35e9e427ac823f');
+    jest.spyOn(mockConflux, 'getStatus').mockResolvedValue({ networkId: 1, chainId: 1 });
     jest.spyOn(mockConflux.cfx, 'epochNumber').mockResolvedValue(100);
     jest.spyOn(mockConflux.cfx, 'gasPrice').mockResolvedValue(BigInt('1000000000'));
     jest.spyOn(mockConflux.advanced, 'getNextUsableNonce').mockResolvedValue(BigInt(0));

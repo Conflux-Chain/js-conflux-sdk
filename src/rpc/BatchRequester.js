@@ -78,23 +78,40 @@ class BatchRequester {
    * @example await batchRequester.execute();
    */
   async execute() {
-    const ctx = this.conflux._captureNetworkContext();
-    // prepare transaction nonce and sign it
+    const hasTxRequests = this.requests.some(req => req.method === SEND_TX_METHOD && req.params[0]);
+    const ctx = hasTxRequests ? this.conflux._captureNetworkContext() : null;
+    const workingRequests = this.requests.map(req => (
+      req.method === SEND_TX_METHOD && req.params[0]
+        ? { ...req, params: [cloneTxOption(req.params[0]), ...req.params.slice(1)] }
+        : req
+    ));
+    const nonceState = {
+      accountNextNonces: { ...this.accountNextNonces },
+      accountUsedNonces: Object.fromEntries(
+        Object.entries(this.accountUsedNonces).map(([addr, used]) => [addr, { ...used }]),
+      ),
+    };
+
+    // prepare transaction nonce and sign it on execution-local copies
     const _requests = [];
-    await this._prepareTxCommonInfo();
-    await this._prepareTxNonce();
-    await this._prepareGasAndStorage();
-    this.conflux._assertNetworkContext(ctx, 'batch execute');
+    await this._prepareTxCommonInfo(workingRequests);
+    await this._prepareTxNonce(workingRequests, nonceState);
+    await this._prepareGasAndStorage(workingRequests);
+    if (ctx) {
+      this.conflux._assertNetworkContext(ctx, 'batch execute');
+    }
     // eslint-disable-next-line no-plusplus
-    for (let i = 0; i < this.requests.length; i++) {
-      const req = this.requests[i];
+    for (let i = 0; i < workingRequests.length; i++) {
+      const req = workingRequests[i];
 
       if (req.method === SEND_TX_METHOD && req.params[0]) {
         if (req.params[0].from && this.conflux.wallet.has(req.params[0].from)) {
           // sign transaction
           const from = req.params[0].from;
           const account = await this.conflux.wallet.get(`${from}`);
-          this.conflux._assertNetworkContext(ctx, 'batch execute');
+          if (ctx) {
+            this.conflux._assertNetworkContext(ctx, 'batch execute');
+          }
           const signedTx = await account.signTransaction(req.params[0]);
           // change method to cfx_sendRawTransaction
           req.method = SEND_RAW_TX_METHOD;
@@ -107,7 +124,11 @@ class BatchRequester {
       _requests[i] = req;
     }
 
-    this.conflux._assertNetworkContext(ctx, 'batch execute');
+    if (ctx) {
+      this.conflux._assertNetworkContext(ctx, 'batch execute');
+    }
+    this.accountNextNonces = nonceState.accountNextNonces;
+    this.accountUsedNonces = nonceState.accountUsedNonces;
     // decode response
     const results = await this.conflux.provider.batch(_requests);
     return results.map((data, i) => {
@@ -122,14 +143,14 @@ class BatchRequester {
     });
   }
 
-  async _prepareTxNonce() {
+  async _prepareTxNonce(requests = this.requests, nonceState = this) {
     // eslint-disable-next-line no-plusplus
-    for (let i = 0; i < this.requests.length; i++) {
-      const req = this.requests[i];
+    for (let i = 0; i < requests.length; i++) {
+      const req = requests[i];
 
       if (req.method === SEND_RAW_TX_METHOD) {
         const _tx = Transaction.decodeRaw(req.params[0]);
-        this._markNonceUsed(_tx.from, _tx.nonce);
+        this._markNonceUsed(_tx.from, _tx.nonce, nonceState);
       }
 
       if (
@@ -141,16 +162,16 @@ class BatchRequester {
         // prepare nonce
         const from = req.params[0].from;
         let _nonce = req.params[0].nonce;
-        if (_nonce === undefined || _nonce === null || this._isNonceUsed(from, _nonce)) {
-          _nonce = await this._getNextNonce(from);
+        if (_nonce === undefined || _nonce === null || this._isNonceUsed(from, _nonce, nonceState)) {
+          _nonce = await this._getNextNonce(from, nonceState);
           req.params[0].nonce = _nonce;
         }
-        this._markNonceUsed(from, _nonce);
+        this._markNonceUsed(from, _nonce, nonceState);
       }
     }
   }
 
-  async _prepareTxCommonInfo() {
+  async _prepareTxCommonInfo(requests = this.requests) {
     let epochHeightPromise;
     let gasPricePromise;
     let maxPriorityFeePromise;
@@ -198,8 +219,8 @@ class BatchRequester {
 
     // Validate all drafts locally before any RPC calls.
     // eslint-disable-next-line no-plusplus
-    for (let i = 0; i < this.requests.length; i++) {
-      const req = this.requests[i];
+    for (let i = 0; i < requests.length; i++) {
+      const req = requests[i];
 
       if (req.method === SEND_TX_METHOD && req.params[0]) {
         const tx = req.params[0];
@@ -339,10 +360,10 @@ class BatchRequester {
     }
   }
 
-  async _prepareGasAndStorage() {
+  async _prepareGasAndStorage(requests = this.requests) {
     // eslint-disable-next-line no-plusplus
-    for (let i = 0; i < this.requests.length; i++) {
-      const req = this.requests[i];
+    for (let i = 0; i < requests.length; i++) {
+      const req = requests[i];
 
       if (req.method === SEND_TX_METHOD && req.params[0]) {
         const missingGas = req.params[0].gas === undefined || req.params[0].gas === null;
@@ -370,35 +391,35 @@ class BatchRequester {
     }
   }
 
-  _markNonceUsed(from, nonce) {
+  _markNonceUsed(from, nonce, nonceState = this) {
     from = format.address(from, this.conflux.networkId);
     nonce = format.bigUInt(nonce);
 
-    if (!this.accountUsedNonces[from]) {
-      this.accountUsedNonces[from] = {};
+    if (!nonceState.accountUsedNonces[from]) {
+      nonceState.accountUsedNonces[from] = {};
     }
-    this.accountUsedNonces[from][nonce] = true;
+    nonceState.accountUsedNonces[from][nonce] = true;
   }
 
-  _isNonceUsed(from, nonce) {
+  _isNonceUsed(from, nonce, nonceState = this) {
     from = format.address(from, this.conflux.networkId);
     nonce = format.bigUInt(nonce);
 
-    return this.accountUsedNonces[from] && this.accountUsedNonces[from][nonce];
+    return nonceState.accountUsedNonces[from] && nonceState.accountUsedNonces[from][nonce];
   }
 
-  async _getNextNonce(from) {
+  async _getNextNonce(from, nonceState = this) {
     from = format.address(from, this.conflux.networkId);
-    let _nonce = this.accountNextNonces[from];
+    let _nonce = nonceState.accountNextNonces[from];
     if (_nonce === undefined) {
       _nonce = await this.conflux.advanced.getNextUsableNonce(from);
     }
     //
-    while (this.accountUsedNonces[from] && this.accountUsedNonces[from][_nonce]) {
+    while (nonceState.accountUsedNonces[from] && nonceState.accountUsedNonces[from][_nonce]) {
       _nonce += BigInt(1);
     }
 
-    this.accountNextNonces[from] = _nonce + BigInt(1); // update next nonce
+    nonceState.accountNextNonces[from] = _nonce + BigInt(1); // update next nonce
 
     return _nonce;
   }

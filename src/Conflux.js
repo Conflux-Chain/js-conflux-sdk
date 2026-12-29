@@ -101,6 +101,8 @@ class Conflux {
 
     if (networkId) {
       this._configuredNetworkId = networkId;
+      this._configuredProvider = this.provider;
+      this._configuredProviderUrl = this.provider && this.provider.url;
       this.networkId = networkId;
       this.wallet.setNetworkId(networkId);
     }
@@ -113,7 +115,7 @@ class Conflux {
     this.useHexAddressInParameter = useHexAddressInParameter;
     this.useVerboseAddress = useVerboseAddress;
     this._networkRefreshGen = 0;
-    this._networkRefreshInFlight = 0;
+    this._pendingNetworkRefreshGen = null;
 
     /**
      * pos RPC methods
@@ -298,7 +300,7 @@ class Conflux {
    * @private
    */
   _captureNetworkContext() {
-    if (this._networkRefreshInFlight > 0) {
+    if (this._pendingNetworkRefreshGen !== null) {
       throw new Error('Cannot prepare or send transaction while updateNetworkId is in progress');
     }
     return {
@@ -313,7 +315,7 @@ class Conflux {
    */
   _assertNetworkContext(ctx, operation = 'request') {
     if (
-      this._networkRefreshInFlight > 0
+      this._pendingNetworkRefreshGen !== null
       || this._networkRefreshGen !== ctx.gen
       || this.provider !== ctx.provider
       || (this.provider && this.provider.url) !== ctx.url
@@ -333,6 +335,8 @@ class Conflux {
     if (
       this._configuredNetworkId === this.networkId
       && (this._configuredNetworkId === CONST.MAINNET_ID || this._configuredNetworkId === CONST.TESTNET_ID)
+      && this.provider === this._configuredProvider
+      && (this.provider && this.provider.url) === this._configuredProviderUrl
     ) {
       return this._configuredNetworkId;
     }
@@ -366,7 +370,7 @@ class Conflux {
       url: this.provider && this.provider.url,
       gen: this._networkRefreshGen,
     };
-    this._networkRefreshInFlight += 1;
+    this._pendingNetworkRefreshGen = ctx.gen;
     const refreshPromise = (async () => {
       try {
         const { networkId, chainId } = await this.getStatus();
@@ -390,7 +394,9 @@ class Conflux {
         this.wallet.setNetworkId(this.networkId);
         return undefined;
       } finally {
-        this._networkRefreshInFlight -= 1;
+        if (this._pendingNetworkRefreshGen === ctx.gen) {
+          this._pendingNetworkRefreshGen = null;
+        }
       }
     })();
     this._latestNetworkRefresh = refreshPromise;

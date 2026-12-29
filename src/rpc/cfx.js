@@ -597,6 +597,7 @@ class CFX extends RPCMethodFactory {
     await this.populateTransaction(tx);
     this.conflux._assertNetworkContext(ctx, 'populateAndSignTransaction');
     const account = await this.conflux.wallet.get(`${tx.from}`);
+    this.conflux._assertNetworkContext(ctx, 'populateAndSignTransaction');
     const signedTx = await account.signTransaction(tx);
     this.conflux._assertNetworkContext(ctx, 'populateAndSignTransaction');
     return signedTx.serialize();
@@ -619,7 +620,10 @@ class CFX extends RPCMethodFactory {
     if (this.conflux.wallet.has(`${txSnapshot.from}`)) {
       const rawTx = await this.populateAndSignTransaction(txSnapshot);
       this.conflux._assertNetworkContext(ctx, 'sendTransaction');
-      return this.sendRawTransaction(rawTx);
+      return this.conflux.request({
+        method: 'cfx_sendRawTransaction',
+        params: [format.hex(rawTx)],
+      });
     }
 
     // Clients without configured networkId/chainId pass through without extra getStatus RPC
