@@ -112,10 +112,27 @@ describe('MethodTransaction missing or undefined target protection', () => {
     expect(captured.data).toBe(contract.ping().data);
   });
 
-  test('rejects explicit to=null on a non-constructor method call', () => {
+  test('rejects explicit to=null and attach(null) on a non-constructor method call', () => {
     const conflux = new Conflux({ networkId: 1 });
     const contract = conflux.Contract({ abi, address: CONTRACT_ADDR });
     expect(() => contract.ping().sendTransaction({ from: OTHER_ADDR, to: null })).toThrow(/Cannot set `to` to null/);
+
+    contract.attach(null);
+    expect(() => contract.ping().sendTransaction({ from: OTHER_ADDR })).toThrow(/Cannot set `to` to null/);
+  });
+
+  test('ignores __proto__ own key in options without mutating prototype', async () => {
+    const conflux = new Conflux({ networkId: 1 });
+    let captured;
+    conflux.cfx.call = async opts => {
+      captured = opts;
+      return `0x${'0'.repeat(63)}1`;
+    };
+    const contract = conflux.Contract({ abi, address: CONTRACT_ADDR });
+    const jsonOpts = JSON.parse('{"__proto__":{"polluted":true}}');
+    await contract.ping().call(jsonOpts);
+    expect(captured.polluted).toBeUndefined();
+    expect(Object.getPrototypeOf(captured)).toBe(Object.prototype);
   });
 });
 
@@ -145,23 +162,60 @@ describe('LogFilter address verification & PendingTransaction.mined hash check',
     expect(receivedFilter.address).toEqual([CONTRACT_ADDR]);
   });
 
-  test('LogFilter.subscribeLogs emits error on mismatched log address instead of decoding', async () => {
+  test('LogFilter.getLogs rejects logs with missing address and supports Buffer filter addresses', async () => {
+    const conflux = new Conflux({ networkId: 1 });
+    const contract = conflux.Contract({ abi, address: CONTRACT_ADDR });
+    const topic0 = contract.Ping.signature;
+    const data = `0x${'0'.repeat(63)}5`;
+
+    conflux.cfx.getLogs = async () => [{ topics: [topic0], data }];
+    await expect(contract.Ping(null).getLogs()).rejects.toThrow(/does not match filter address/);
+
+    const addrBuf = format.hexBuffer(format.hexAddress(CONTRACT_ADDR));
+    conflux.cfx.getLogs = async () => [{ address: CONTRACT_ADDR, topics: [topic0], data }];
+    const logs = await contract.Ping(null).getLogs({ address: addrBuf });
+    expect(logs.length).toBe(1);
+    expect(logs[0].arguments.n).toBe(5n);
+  });
+
+  test('LogFilter.subscribeLogs blocks mismatched logs from reaching caller data listeners and forwards valid logs & revert', async () => {
     const conflux = new Conflux({ networkId: 1 });
     const contract = conflux.Contract({ abi, address: CONTRACT_ADDR });
     const topic0 = contract.Ping.signature;
     const data = `0x${'0'.repeat(63)}5`;
 
     const fakeSub = new EventEmitter();
+    fakeSub.id = '0xsub1';
     conflux.subscribeLogs = async () => fakeSub;
 
     const sub = await contract.Ping(null).subscribeLogs();
+    expect(sub.id).toBe('0xsub1');
+
+    const received = [];
+    const reverted = [];
+    sub.on('data', log => received.push(log));
+    sub.on('revert', rev => reverted.push(rev));
+
+    // Without error listener, mismatched log is dropped without throwing or reaching data listeners
+    const spoofed = { address: OTHER_ADDR, topics: [topic0], data };
+    expect(() => fakeSub.emit('data', spoofed)).not.toThrow();
+    expect(received.length).toBe(0);
+
+    // With error listener, emits error and still does not reach data listeners
     const errors = [];
     sub.on('error', e => errors.push(e));
-
-    const spoofed = { address: OTHER_ADDR, topics: [topic0], data };
     fakeSub.emit('data', spoofed);
     expect(errors.length).toBe(1);
-    expect(spoofed.arguments).toBeUndefined();
+    expect(received.length).toBe(0);
+
+    // Valid log reaches data listener with decoded arguments; revert is forwarded
+    const valid = { address: CONTRACT_ADDR, topics: [topic0], data };
+    fakeSub.emit('data', valid);
+    expect(received.length).toBe(1);
+    expect(received[0].arguments.n).toBe(5n);
+
+    fakeSub.emit('revert', { revertTo: 10 });
+    expect(reverted).toEqual([{ revertTo: 10 }]);
   });
 
   test('PendingTransaction.mined rejects mismatched transaction hash', async () => {

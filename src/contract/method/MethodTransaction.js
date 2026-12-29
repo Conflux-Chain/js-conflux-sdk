@@ -11,18 +11,16 @@ class MethodTransaction extends Transaction {
   }
 
   _mergeOptions(options) {
-    const merged = { ...this };
-    if (options && typeof options === 'object') {
-      for (const [key, value] of Object.entries(options)) {
-        if (value !== undefined) {
-          merged[key] = value;
-        }
-      }
-    }
+    const filtered = options && typeof options === 'object'
+      ? Object.fromEntries(
+        Object.entries(options).filter(([key, value]) => value !== undefined && key !== '__proto__'),
+      )
+      : {};
+    const merged = { ...this, ...filtered };
     if (merged.to === undefined) {
       throw new Error('Contract address is not set');
     }
-    if (this.to !== null && merged.to === null) {
+    if (!this._isDeploy && merged.to === null) {
       throw new Error('Cannot set `to` to null for a contract method call');
     }
     return merged;

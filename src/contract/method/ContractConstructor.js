@@ -18,6 +18,7 @@ class ContractConstructor extends ContractMethod {
 
     const transaction = super.call(...args);
     transaction.to = null;
+    Reflect.defineProperty(transaction, '_isDeploy', { value: true });
     return transaction;
   }
 

@@ -77,19 +77,11 @@ class BytesCoder extends BaseCoder {
   }
 
   encodeTopic(value) {
-    value = format.bytes(value);
-
     if (this.size !== undefined) {
-      assert(this.size === value.length, {
-        message: 'length not match',
-        expect: this.size,
-        got: value.length,
-        coder: this,
-      });
-      return alignBuffer(value, true);
+      return this.encode(value);
     }
 
-    return sign.keccak256(value);
+    return sign.keccak256(format.bytes(value));
   }
 
   decodeTopic(hex) {
