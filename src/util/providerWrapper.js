@@ -1,5 +1,6 @@
 const Transaction = require('../Transaction');
 const { MIN_GAS_PRICE, TRANSACTION_TYPE_EIP1559, EPOCH_NUMBER } = require('../CONST');
+const cfxFormat = require('../rpc/types/formatter');
 const {
   isDefined,
   cloneTxOption,
@@ -63,14 +64,28 @@ function prepareAndValidateFees(txInfo) {
 }
 
 async function populateTxFees(txInfo, { getMaxPriorityFeePerGas, getLatestBlock }) {
-  if (isEip1559Tx(txInfo)) {
+  let cachedBaseFee;
+  let hasFetchedBaseFee = false;
+  const getBaseFeePerGas = async () => {
+    if (!hasFetchedBaseFee) {
+      const block = await getLatestBlock();
+      cachedBaseFee = block && block.baseFeePerGas;
+      hasFetchedBaseFee = true;
+    }
+    return cachedBaseFee;
+  };
+  let shouldUseEip1559 = isEip1559Tx(txInfo);
+  if (!shouldUseEip1559 && !isDefined(txInfo.type) && !isDefined(txInfo.gasPrice)) {
+    const detectedBaseFee = await getBaseFeePerGas();
+    if (isDefined(detectedBaseFee)) {
+      shouldUseEip1559 = true;
+    }
+  }
+  if (shouldUseEip1559) {
     txInfo.type = TRANSACTION_TYPE_EIP1559;
     await populateEip1559Fees(txInfo, {
       getMaxPriorityFeePerGas,
-      getBaseFeePerGas: async () => {
-        const block = await getLatestBlock();
-        return block && block.baseFeePerGas;
-      },
+      getBaseFeePerGas,
     });
   } else if (!isDefined(txInfo.gasPrice)) {
     txInfo.gasPrice = MIN_GAS_PRICE;
@@ -164,22 +179,26 @@ async function useConfluxPrepareTx(txInfo, callRPC) {
     if (!txInfo.chainId) {
       txInfo.chainId = status.chainId;
     }
-    if (!isDefined(resolvedNetworkId) && isDefined(status.networkId)) {
+    if (isDefined(status.networkId)) {
+      if (isDefined(txInfo.networkId) && Number(txInfo.networkId) !== Number(status.networkId)) {
+        throw new Error(`transaction networkId (${txInfo.networkId}) does not match node networkId (${status.networkId})`);
+      }
       resolvedNetworkId = status.networkId;
     }
   }
-  assertTxAddressNetwork(txInfo, isDefined(resolvedNetworkId) ? resolvedNetworkId : format.uInt(txInfo.chainId));
-  if (!txInfo.gas || !txInfo.storageLimit) {
-    let chainId = Number(txInfo.chainId);
-    if(isNaN(chainId)) {
+  const effectiveNetworkId = isDefined(resolvedNetworkId) ? Number(resolvedNetworkId) : format.uInt(txInfo.chainId);
+  assertTxAddressNetwork(txInfo, effectiveNetworkId);
+  if (!txInfo.gas || !isDefined(txInfo.storageLimit)) {
+    const chainId = Number(txInfo.chainId);
+    if (Number.isNaN(chainId)) {
       throw new Error('Invalid chainId');
     }
-    txInfo = format.callTxAdvance()(txInfo);
-    const { gasLimit, storageCollateralized } = await callRPC('cfx_estimateGasAndCollateral', txInfo);
+    const formattedForEstimate = cfxFormat.callTxAdvance(effectiveNetworkId)(txInfo);
+    const { gasLimit, storageCollateralized } = await callRPC('cfx_estimateGasAndCollateral', formattedForEstimate);
     if (!txInfo.gas) {
       txInfo.gas = gasLimit;
     }
-    if (!txInfo.storageLimit) {
+    if (!isDefined(txInfo.storageLimit)) {
       txInfo.storageLimit = storageCollateralized;
     }
     prepareAndValidateFees(txInfo);
