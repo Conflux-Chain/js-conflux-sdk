@@ -1,5 +1,5 @@
 const Transaction = require('../Transaction');
-const { MIN_GAS_PRICE, TRANSACTION_TYPE_EIP1559 } = require('../CONST');
+const { MIN_GAS_PRICE, TRANSACTION_TYPE_EIP1559, EPOCH_NUMBER } = require('../CONST');
 const {
   isDefined,
   cloneTxOption,
@@ -9,7 +9,7 @@ const {
 } = require('../rpc/txFee');
 const sign = require('./sign');
 const format = require('./format');
-const { hasNetworkPrefix } = require('./address');
+const { hasNetworkPrefix, assertTxAddressNetwork } = require('./address');
 
 function parseSignature(sig) {
   return {
@@ -79,22 +79,25 @@ async function populateTxFees(txInfo, { getMaxPriorityFeePerGas, getLatestBlock 
 }
 
 async function useEthereumPrepareTx(txInfo, callRPC) {
-  if (!txInfo.chainId) {
-    txInfo.chainId = await callRPC({ method: 'eth_chainId' });
-  }
-  if (!isDefined(txInfo.epochHeight)) {
-    txInfo.epochHeight = await callRPC({ method: 'eth_blockNumber', params: [] });
-  }
-  await populateTxFees(txInfo, {
-    getMaxPriorityFeePerGas: () => callRPC({ method: 'eth_maxPriorityFeePerGas', params: [] }),
-    getLatestBlock: () => callRPC({
-      method: 'eth_getBlockByNumber',
-      params: ['latest', false],
+  await Promise.all([
+    !txInfo.chainId
+      ? callRPC({ method: 'eth_chainId' }).then(chainId => { txInfo.chainId = chainId; })
+      : Promise.resolve(),
+    !isDefined(txInfo.epochHeight)
+      ? callRPC({ method: 'eth_blockNumber', params: [] }).then(epochHeight => { txInfo.epochHeight = epochHeight; })
+      : Promise.resolve(),
+    populateTxFees(txInfo, {
+      getMaxPriorityFeePerGas: () => callRPC({ method: 'eth_maxPriorityFeePerGas', params: [] }),
+      getLatestBlock: () => callRPC({
+        method: 'eth_getBlockByNumber',
+        params: ['latest', false],
+      }),
     }),
-  });
-  if (!txInfo.nonce) {
-    txInfo.nonce = await callRPC({ method: 'eth_getTransactionCount', params: [txInfo.from] });
-  }
+    !txInfo.nonce
+      ? callRPC({ method: 'eth_getTransactionCount', params: [txInfo.from] }).then(nonce => { txInfo.nonce = nonce; })
+      : Promise.resolve(),
+  ]);
+  assertTxAddressNetwork(txInfo, isDefined(txInfo.networkId) ? txInfo.networkId : format.uInt(txInfo.chainId));
 }
 
 function hasConfluxPrefix(txInfo) {
@@ -155,10 +158,15 @@ function wrapEthereum(provider) {
 
 async function useConfluxPrepareTx(txInfo, callRPC) {
   prepareAndValidateFees(txInfo);
+  let resolvedNetworkId = txInfo.networkId;
   if (!txInfo.chainId) {
-    const { chainId } = await callRPC('cfx_getStatus');
-    txInfo.chainId = chainId;
+    const status = await callRPC('cfx_getStatus');
+    txInfo.chainId = status.chainId;
+    if (!isDefined(resolvedNetworkId) && isDefined(status.networkId)) {
+      resolvedNetworkId = status.networkId;
+    }
   }
+  assertTxAddressNetwork(txInfo, isDefined(resolvedNetworkId) ? resolvedNetworkId : format.uInt(txInfo.chainId));
   if (!txInfo.gas || !txInfo.storageLimit) {
     let chainId = Number(txInfo.chainId);
     if(isNaN(chainId)) {
@@ -172,18 +180,20 @@ async function useConfluxPrepareTx(txInfo, callRPC) {
     if (!txInfo.storageLimit) {
       txInfo.storageLimit = storageCollateralized;
     }
+    prepareAndValidateFees(txInfo);
   }
-  if (!isDefined(txInfo.epochHeight)) {
-    txInfo.epochHeight = await callRPC('cfx_epochNumber');
-  }
-  prepareAndValidateFees(txInfo);
-  await populateTxFees(txInfo, {
-    getMaxPriorityFeePerGas: () => callRPC('cfx_maxPriorityFeePerGas'),
-    getLatestBlock: () => callRPC('cfx_getBlockByEpochNumber', 'latest_state', false),
-  });
-  if (!txInfo.nonce) {
-    txInfo.nonce = await callRPC('cfx_getNextNonce', txInfo.from);
-  }
+  await Promise.all([
+    !isDefined(txInfo.epochHeight)
+      ? callRPC('cfx_epochNumber').then(epochHeight => { txInfo.epochHeight = epochHeight; })
+      : Promise.resolve(),
+    populateTxFees(txInfo, {
+      getMaxPriorityFeePerGas: () => callRPC('cfx_maxPriorityFeePerGas'),
+      getLatestBlock: () => callRPC('cfx_getBlockByEpochNumber', EPOCH_NUMBER.LATEST_STATE, false),
+    }),
+    !txInfo.nonce
+      ? callRPC('cfx_getNextNonce', txInfo.from).then(nonce => { txInfo.nonce = nonce; })
+      : Promise.resolve(),
+  ]);
   return txInfo;
 }
 

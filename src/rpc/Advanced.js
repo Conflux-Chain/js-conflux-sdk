@@ -73,8 +73,7 @@ class AdvancedRPCUtilities {
       normalizeEip1559GasPrice(txOptions);
       validateFeeFields(txOptions);
     }
-    const estimateResult = await this.conflux.cfx.estimateGasAndCollateral(txOptions, epochNumber);
-    if (!txOptions.from) {
+    if (!txOptions || !txOptions.from) {
       throw new Error('Can not check balance without `from`');
     }
     options = this.conflux._formatCallTx(txOptions);
@@ -125,7 +124,8 @@ class AdvancedRPCUtilities {
       return resolveLegacyGasPrice();
     };
 
-    const [rawGasPrice, balance] = await Promise.all([
+    const [estimateResult, rawGasPrice, balance] = await Promise.all([
+      this.conflux.cfx.estimateGasAndCollateral(txOptions, epochNumber),
       resolveGasPrice(),
       this.conflux.cfx.getBalance(options.from, epochNumber),
     ]);
