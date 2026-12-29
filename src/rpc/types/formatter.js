@@ -16,16 +16,34 @@ const cfxFormat = new Proxy(() => undefined, {
  * @property {string[]|string} [address] Search contract addresses. If null, match all. If specified, log must be produced by one of these addresses.
  * @property {string[]} [topics] Search topics. Logs can have 4 topics: the function signature and up to 3 indexed event arguments. The elements of topics match the corresponding log topics. Example: ["0xA", null, ["0xB", "0xC"], null] matches logs with "0xA" as the 1st topic AND ("0xB" OR "0xC") as the 3rd topic. If null, match all.
  */
+function validateGetLogsFilter(filter) {
+  if (
+    filter.blockHashes !== undefined
+    && filter.blockHashes !== null
+    && (
+      (filter.fromEpoch !== undefined && filter.fromEpoch !== null)
+      || (filter.toEpoch !== undefined && filter.toEpoch !== null)
+      || (filter.fromBlock !== undefined && filter.fromBlock !== null)
+      || (filter.toBlock !== undefined && filter.toBlock !== null)
+    )
+  ) {
+    throw new Error('OverrideError, do not use `blockHashes` with `fromEpoch`, `toEpoch`, `fromBlock`, or `toBlock`, cause only `blockHashes` will take effect');
+  }
+  return filter;
+}
+
 cfxFormat.getLogs = format({
   fromEpoch: format.epochNumber,
   toEpoch: format.epochNumber,
+  fromBlock: format.bigUIntHex,
+  toBlock: format.bigUIntHex,
   blockHashes: format([format.blockHash]).$or(null),
   address: format.address.$or([format.address]).$or(null),
   topics: format([format.hex64.$or([format.hex64]).$or(null)]),
 }, {
   pick: true,
   name: 'format.getLogs',
-});
+}).$before(validateGetLogsFilter);
 
 // configure getLogs formatter with networkId and toHexAddress
 cfxFormat.getLogsAdvance = function (networkId, toHexAddress = false, useVerboseAddress = false) {
@@ -33,13 +51,15 @@ cfxFormat.getLogsAdvance = function (networkId, toHexAddress = false, useVerbose
   return format({
     fromEpoch: format.epochNumber,
     toEpoch: format.epochNumber,
+    fromBlock: format.bigUIntHex,
+    toBlock: format.bigUIntHex,
     blockHashes: format([format.blockHash]).$or(null),
     address: format([formatAddress]).$or(formatAddress).$or(null),
     topics: format([format.hex64.$or([format.hex64]).$or(null)]),
   }, {
     pick: true,
     name: 'format.getLogsAdvance',
-  });
+  }).$before(validateGetLogsFilter);
 };
 
 cfxFormat.AccessListEntry = format({

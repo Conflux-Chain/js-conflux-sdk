@@ -1156,10 +1156,6 @@ class Conflux {
    ]
    */
   async getLogs(options) {
-    if (options.blockHashes !== undefined && (options.fromEpoch !== undefined || options.toEpoch !== undefined)) {
-      throw new Error('OverrideError, do not use `blockHashes` with `fromEpoch` or `toEpoch`, cause only `blockHashes` will take effect');
-    }
-
     const result = await this.request({ method: 'cfx_getLogs', params: [this._formatGetLogs(options)] });
 
     return cfxFormat.logs(result);
