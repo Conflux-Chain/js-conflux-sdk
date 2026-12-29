@@ -1,7 +1,14 @@
 const Transaction = require('../Transaction');
-const { MIN_GAS_PRICE } = require('../CONST');
+const { MIN_GAS_PRICE, TRANSACTION_TYPE_EIP1559 } = require('../CONST');
+const { isDefined } = require('../rpc/txFee');
 const sign = require('./sign');
 const format = require('./format');
+
+function isEip1559Tx(txInfo) {
+  return (isDefined(txInfo.type) && format.uInt(txInfo.type) === TRANSACTION_TYPE_EIP1559)
+    || isDefined(txInfo.maxFeePerGas)
+    || isDefined(txInfo.maxPriorityFeePerGas);
+}
 
 function parseSignature(sig) {
   return {
@@ -30,7 +37,7 @@ async function useEthereumPrepareTx(txInfo, callRPC) {
   if (!txInfo.chainId) {
     txInfo.chainId = await callRPC({ method: 'eth_chainId' });
   }
-  if (!txInfo.gasPrice) {
+  if (!txInfo.gasPrice && !isEip1559Tx(txInfo)) {
     txInfo.gasPrice = MIN_GAS_PRICE;
   }
   if (!txInfo.nonce) {
@@ -86,7 +93,7 @@ async function useConfluxPrepareTx(txInfo, callRPC) {
       txInfo.storageLimit = storageCollateralized;
     }
   }
-  if (!txInfo.gasPrice) {
+  if (!txInfo.gasPrice && !isEip1559Tx(txInfo)) {
     txInfo.gasPrice = MIN_GAS_PRICE;
   }
   if (!txInfo.nonce) {

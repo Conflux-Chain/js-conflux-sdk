@@ -340,6 +340,9 @@ class Transaction {
       maxFeePerGas: this.maxFeePerGas,
       maxPriorityFeePerGas: this.maxPriorityFeePerGas,
     });
+    if (type === TRANSACTION_TYPE_EIP1559 && this.gasPrice !== undefined && this.gasPrice !== null) {
+      throw new Error('`gasPrice` should not be set for EIP-1559 transaction');
+    }
     if (type === TRANSACTION_TYPE_LEGACY && this.accessList !== undefined && this.accessList !== null) {
       throw new Error('Legacy transaction cannot specify accessList');
     }

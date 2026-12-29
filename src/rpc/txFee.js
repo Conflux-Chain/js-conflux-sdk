@@ -28,9 +28,6 @@ function validateFeeFields(tx) {
   if (isDefined(tx.type) && format.uInt(tx.type) !== CONST.TRANSACTION_TYPE_EIP1559 && (hasMaxFee || hasMaxPriority)) {
     throw new Error('`maxFeePerGas` and `maxPriorityFeePerGas` should not be set for non-EIP-1559 transaction');
   }
-  if (isDefined(tx.type) && format.uInt(tx.type) === CONST.TRANSACTION_TYPE_EIP1559 && hasGasPrice) {
-    throw new Error('`gasPrice` should not be set for EIP-1559 transaction');
-  }
   if (hasMaxFee && hasMaxPriority && JSBI.lessThan(format.bigUInt(tx.maxFeePerGas), format.bigUInt(tx.maxPriorityFeePerGas))) {
     throw new Error('`maxFeePerGas` should not be less than `maxPriorityFeePerGas`');
   }
