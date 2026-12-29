@@ -15,6 +15,26 @@ const SEND_TX_METHOD = 'cfx_sendTransaction';
 const SEND_RAW_TX_METHOD = 'cfx_sendRawTransaction';
 const BASE_FEE_FETCH_CONCURRENCY = 8;
 
+function cloneRpcParam(value) {
+  if (Buffer.isBuffer(value)) {
+    return Buffer.from(value);
+  }
+  if (ArrayBuffer.isView(value)) {
+    return new Uint8Array(value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength));
+  }
+  if (Array.isArray(value)) {
+    return value.map(cloneRpcParam);
+  }
+  if (value && typeof value === 'object' && Object.getPrototypeOf(value) === Object.prototype) {
+    const cloned = {};
+    for (const [k, v] of Object.entries(value)) {
+      cloned[k] = cloneRpcParam(v);
+    }
+    return cloned;
+  }
+  return value;
+}
+
 class BatchRequester {
   /**
    * BatchRequester constructor.
@@ -102,24 +122,41 @@ class BatchRequester {
         if (req.method === SEND_RAW_TX_METHOD && req.params[0]) {
           return { ...req, params: [format.hex(req.params[0]), ...req.params.slice(1)] };
         }
-        return { ...req, params: Array.isArray(req.params) ? req.params.slice() : req.params };
+        return { ...req, params: Array.isArray(req.params) ? req.params.map(cloneRpcParam) : cloneRpcParam(req.params) };
       });
       const signingDecisions = new Map();
       for (const req of workingRequests) {
         if (req.method === SEND_TX_METHOD && req.params[0]) {
           const from = req.params[0].from;
           const shouldLocalSign = Boolean(from && this.conflux.wallet.has(from));
-          // eslint-disable-next-line no-await-in-loop
-          const expectedAccount = shouldLocalSign ? await this.conflux.wallet.get(`${from}`) : null;
-          signingDecisions.set(req, { shouldLocalSign, expectedAccount });
+          const expectedAccount = shouldLocalSign ? this.conflux.wallet.get(`${from}`) : null;
+          signingDecisions.set(req, { from, shouldLocalSign, expectedAccount });
         }
       }
-      if (this._batchGen !== startGen) {
-        throw new Error('BatchRequester was cleared during execute()');
-      }
-      if (ctx) {
-        this.conflux._assertNetworkContext(ctx, 'batch execute');
-      }
+      const assertBatchState = () => {
+        if (this._batchGen !== startGen) {
+          throw new Error('BatchRequester was cleared during execute()');
+        }
+        if (ctx) {
+          this.conflux._assertNetworkContext(ctx, 'batch execute');
+        }
+      };
+      const assertSigningDecisions = () => {
+        for (const decision of signingDecisions.values()) {
+          const { from, shouldLocalSign, expectedAccount } = decision;
+          if (shouldLocalSign) {
+            if (!from || !this.conflux.wallet.has(from)) {
+              throw new Error(`Account ${from} was removed from wallet during batch execute`);
+            }
+            const currentAccount = this.conflux.wallet.get(`${from}`);
+            if (currentAccount !== expectedAccount) {
+              throw new Error(`Account ${from} changed in wallet during batch execute`);
+            }
+          } else if (from && this.conflux.wallet.has(from)) {
+            throw new Error(`Account ${from} was added to wallet during batch execute`);
+          }
+        }
+      };
       const nonceState = {
         accountNextNonces: { ...this.accountNextNonces },
         accountUsedNonces: Object.fromEntries(
@@ -130,46 +167,27 @@ class BatchRequester {
       // prepare transaction nonce and sign it on execution-local copies
       const _requests = [];
       const { decodedRawTxs } = await this._prepareTxCommonInfo(workingRequests, signingDecisions);
-      await this._prepareTxNonce(workingRequests, nonceState, decodedRawTxs, signingDecisions);
-      await this._prepareGasAndStorage(workingRequests, ctx);
-      if (this._batchGen !== startGen) {
-        throw new Error('BatchRequester was cleared during execute()');
-      }
-      if (ctx) {
-        this.conflux._assertNetworkContext(ctx, 'batch execute');
-      }
+      assertBatchState();
+      await this._prepareTxNonce(workingRequests, nonceState, decodedRawTxs, signingDecisions, assertBatchState);
+      assertBatchState();
+      await this._prepareGasAndStorage(workingRequests, ctx, assertBatchState);
+      assertBatchState();
+      assertSigningDecisions();
       // eslint-disable-next-line no-plusplus
       for (let i = 0; i < workingRequests.length; i++) {
         const req = workingRequests[i];
 
         if (req.method === SEND_TX_METHOD && req.params[0]) {
-          const from = req.params[0].from;
           const decision = signingDecisions.get(req);
           if (decision && decision.shouldLocalSign) {
-            if (!from || !this.conflux.wallet.has(from)) {
-              throw new Error(`Account ${from} was removed from wallet during batch execute`);
-            }
-            // sign transaction
+            assertBatchState();
+            assertSigningDecisions();
             // eslint-disable-next-line no-await-in-loop
-            const account = await this.conflux.wallet.get(`${from}`);
-            if (account !== decision.expectedAccount) {
-              throw new Error(`Account ${from} changed in wallet during batch execute`);
-            }
-            if (this._batchGen !== startGen) {
-              throw new Error('BatchRequester was cleared during execute()');
-            }
-            if (ctx) {
-              this.conflux._assertNetworkContext(ctx, 'batch execute');
-            }
-            // eslint-disable-next-line no-await-in-loop
-            const signedTx = await account.signTransaction(req.params[0]);
+            const signedTx = await decision.expectedAccount.signTransaction(req.params[0]);
             // change method to cfx_sendRawTransaction
             req.method = SEND_RAW_TX_METHOD;
             req.params = [signedTx.serialize()];
           } else {
-            if (from && this.conflux.wallet.has(from)) {
-              throw new Error(`Account ${from} was added to wallet during batch execute`);
-            }
             req.params[0] = this.conflux._formatCallTx(req.params[0]);
           }
         }
@@ -177,12 +195,8 @@ class BatchRequester {
         _requests[i] = req;
       }
 
-      if (this._batchGen !== startGen) {
-        throw new Error('BatchRequester was cleared during execute()');
-      }
-      if (ctx) {
-        this.conflux._assertNetworkContext(ctx, 'batch execute');
-      }
+      assertBatchState();
+      assertSigningDecisions();
       this.requests = _requests;
       this.accountNextNonces = nonceState.accountNextNonces;
       this.accountUsedNonces = nonceState.accountUsedNonces;
@@ -203,7 +217,13 @@ class BatchRequester {
     }
   }
 
-  async _prepareTxNonce(requests = this.requests, nonceState = this, decodedRawTxs = new Map(), signingDecisions = null) {
+  async _prepareTxNonce(
+    requests = this.requests,
+    nonceState = this,
+    decodedRawTxs = new Map(),
+    signingDecisions = null,
+    assertBatchState = null,
+  ) {
     // eslint-disable-next-line no-plusplus
     for (let i = 0; i < requests.length; i++) {
       const req = requests[i];
@@ -223,8 +243,14 @@ class BatchRequester {
           const from = req.params[0].from;
           let _nonce = req.params[0].nonce;
           if (_nonce === undefined || _nonce === null || this._isNonceUsed(from, _nonce, nonceState)) {
+            if (assertBatchState) {
+              assertBatchState();
+            }
             // eslint-disable-next-line no-await-in-loop
             _nonce = await this._getNextNonce(from, nonceState);
+            if (assertBatchState) {
+              assertBatchState();
+            }
             req.params[0].nonce = _nonce;
           }
           this._markNonceUsed(from, _nonce, nonceState);
@@ -442,7 +468,7 @@ class BatchRequester {
     return { expectedChainId, decodedRawTxs };
   }
 
-  async _prepareGasAndStorage(requests = this.requests, ctx = null) {
+  async _prepareGasAndStorage(requests = this.requests, ctx = null, assertBatchState = null) {
     // eslint-disable-next-line no-plusplus
     for (let i = 0; i < requests.length; i++) {
       const req = requests[i];
@@ -451,7 +477,9 @@ class BatchRequester {
         const missingGas = req.params[0].gas === undefined || req.params[0].gas === null;
         const missingStorageLimit = req.params[0].storageLimit === undefined || req.params[0].storageLimit === null;
         if (missingGas || missingStorageLimit) {
-          if (ctx) {
+          if (assertBatchState) {
+            assertBatchState();
+          } else if (ctx) {
             this.conflux._assertNetworkContext(ctx, 'batch execute');
           }
           const estimateTx = { ...req.params[0] };
@@ -461,10 +489,14 @@ class BatchRequester {
           if (missingStorageLimit) {
             delete estimateTx.storageLimit;
           }
+          // eslint-disable-next-line no-await-in-loop
           const {
             gasLimit,
             storageCollateralized,
           } = await this.conflux.cfx.estimateGasAndCollateral(estimateTx);
+          if (assertBatchState) {
+            assertBatchState();
+          }
           if (missingGas) {
             req.params[0].gas = gasLimit;
           }

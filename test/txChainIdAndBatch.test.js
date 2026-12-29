@@ -187,11 +187,14 @@ describe('BatchRequester fixes', () => {
     await expect(batch.execute()).rejects.toThrow(/removed from wallet during batch execute/);
     expect(conflux.provider.batch).not.toHaveBeenCalled();
 
-    // Non-tx request mutation during execute() must not alter the submitted method/params
+    // Non-tx request mutation (including nested params like cfx_getLogs topics) during execute()
+    // must not alter the submitted method/params
     const conflux2 = new Conflux({ networkId: 1, chainId: 1 });
-    const readReq = { method: 'cfx_getBalance', params: [TESTNET_USER] };
+    const logFilter = { topics: ['0x1'] };
+    const readReq = { method: 'cfx_getLogs', params: [logFilter] };
     conflux2.cfx.epochNumber = async () => {
       readReq.method = 'cfx_sendRawTransaction';
+      logFilter.topics.push('0x2');
       readReq.params[0] = '0xbad';
       return BigInt(10);
     };
@@ -199,13 +202,13 @@ describe('BatchRequester fixes', () => {
     const seenBatch = [];
     conflux2.provider.batch = async reqs => {
       seenBatch.push(...reqs);
-      return ['0x0', '0xtxhash'];
+      return [[], '0xtxhash'];
     };
     const batch2 = conflux2.BatchRequest();
     batch2.add({ request: readReq, decoder: x => x });
     batch2.addTransaction({ from: TESTNET_USER, to: TESTNET_USER, gas: 21000, storageLimit: 0, gasPrice: 1 });
     await batch2.execute();
-    expect(seenBatch[0].method).toBe('cfx_getBalance');
-    expect(seenBatch[0].params).toEqual([TESTNET_USER]);
+    expect(seenBatch[0].method).toBe('cfx_getLogs');
+    expect(seenBatch[0].params).toEqual([{ topics: ['0x1'] }]);
   });
 });

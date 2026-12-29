@@ -329,6 +329,7 @@ class Conflux {
     return {
       provider: this.provider,
       url: this.provider && this.provider.url,
+      networkId: this.networkId,
       gen: this._networkRefreshGen,
     };
   }
@@ -342,6 +343,7 @@ class Conflux {
       || this._networkRefreshGen !== ctx.gen
       || this.provider !== ctx.provider
       || (this.provider && this.provider.url) !== ctx.url
+      || this.networkId !== ctx.networkId
     ) {
       throw new Error(`Provider or network changed during ${operation}`);
     }
@@ -433,19 +435,30 @@ class Conflux {
           throw new Error('Unable to determine networkId from node status');
         }
         const { networkId, chainId } = status;
-        if (this._configuredChainId !== undefined && chainId !== undefined && chainId !== null) {
-          try {
-            assertTxChainId({ chainId }, this._configuredChainId);
-          } catch (err) {
-            this._mismatchedChainContext = {
-              provider: ctx.provider,
-              url: ctx.url,
-              message: err.message,
-            };
-            throw err;
+        const isSameMismatchedProvider = (
+          this._mismatchedChainContext
+          && this._mismatchedChainContext.provider === ctx.provider
+          && this._mismatchedChainContext.url === ctx.url
+        );
+        if (this._configuredChainId !== undefined) {
+          if (chainId !== undefined && chainId !== null) {
+            try {
+              assertTxChainId({ chainId }, this._configuredChainId);
+            } catch (err) {
+              this._mismatchedChainContext = {
+                provider: ctx.provider,
+                url: ctx.url,
+                message: err.message,
+              };
+              throw err;
+            }
+            this._mismatchedChainContext = null;
+          } else if (isSameMismatchedProvider) {
+            throw new Error(this._mismatchedChainContext.message);
           }
+        } else {
+          this._mismatchedChainContext = null;
         }
-        this._mismatchedChainContext = null;
         this.networkId = networkId;
         if (chainId !== undefined && chainId !== null) {
           this._setDiscoveredChainId(chainId, ctx.provider, ctx.url, ctx.gen);
