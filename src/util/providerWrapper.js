@@ -173,46 +173,24 @@ function wrapEthereum(provider) {
 
 async function useConfluxPrepareTx(txInfo, callRPC) {
   prepareAndValidateFees(txInfo);
+  const needsEstimate = !txInfo.gas || !isDefined(txInfo.storageLimit);
   let resolvedNetworkId = txInfo.networkId;
-  if (!txInfo.chainId || isDefined(txInfo.networkId) || hasConfluxPrefix(txInfo)) {
-    const status = await callRPC('cfx_getStatus');
-    if (!txInfo.chainId) {
-      txInfo.chainId = status.chainId;
-    }
-    if (isDefined(status.networkId)) {
-      if (isDefined(txInfo.networkId) && Number(txInfo.networkId) !== Number(status.networkId)) {
-        throw new Error(`transaction networkId (${txInfo.networkId}) does not match node networkId (${status.networkId})`);
-      }
-      resolvedNetworkId = status.networkId;
-    }
-  }
-  const effectiveNetworkId = isDefined(resolvedNetworkId) ? Number(resolvedNetworkId) : format.uInt(txInfo.chainId);
-  assertTxAddressNetwork(txInfo, effectiveNetworkId);
-  if (!txInfo.gas || !isDefined(txInfo.storageLimit)) {
-    const chainId = Number(txInfo.chainId);
-    if (Number.isNaN(chainId)) {
-      throw new Error('Invalid chainId');
-    }
-    const estimateInput = { ...txInfo };
-    const accessEntries = Array.isArray(estimateInput.accessList)
-      ? estimateInput.accessList
-      : (estimateInput.accessList && estimateInput.accessList.entries);
-    if (Array.isArray(accessEntries)) {
-      estimateInput.accessList = accessEntries.map(entry => (
-        Array.isArray(entry) ? { address: entry[0], storageKeys: entry[1] } : entry
-      ));
-    }
-    const formattedForEstimate = cfxFormat.callTxAdvance(effectiveNetworkId)(estimateInput);
-    const { gasLimit, storageCollateralized } = await callRPC('cfx_estimateGasAndCollateral', formattedForEstimate);
-    if (!txInfo.gas) {
-      txInfo.gas = gasLimit;
-    }
-    if (!isDefined(txInfo.storageLimit)) {
-      txInfo.storageLimit = storageCollateralized;
-    }
-    prepareAndValidateFees(txInfo);
-  }
+  const needsStatus = !txInfo.chainId || isDefined(txInfo.networkId) || hasConfluxPrefix(txInfo) || needsEstimate;
+
   await Promise.all([
+    needsStatus
+      ? callRPC('cfx_getStatus').then(status => {
+        if (!txInfo.chainId) {
+          txInfo.chainId = status.chainId;
+        }
+        if (isDefined(status.networkId)) {
+          if (isDefined(txInfo.networkId) && Number(txInfo.networkId) !== Number(status.networkId)) {
+            throw new Error(`transaction networkId (${txInfo.networkId}) does not match node networkId (${status.networkId})`);
+          }
+          resolvedNetworkId = status.networkId;
+        }
+      })
+      : Promise.resolve(),
     !isDefined(txInfo.epochHeight)
       ? callRPC('cfx_epochNumber').then(epochHeight => { txInfo.epochHeight = epochHeight; })
       : Promise.resolve(),
@@ -224,6 +202,29 @@ async function useConfluxPrepareTx(txInfo, callRPC) {
       ? callRPC('cfx_getNextNonce', txInfo.from).then(nonce => { txInfo.nonce = nonce; })
       : Promise.resolve(),
   ]);
+
+  const effectiveNetworkId = isDefined(resolvedNetworkId) ? Number(resolvedNetworkId) : format.uInt(txInfo.chainId);
+  assertTxAddressNetwork(txInfo, effectiveNetworkId);
+  if (needsEstimate) {
+    const chainId = Number(txInfo.chainId);
+    if (Number.isNaN(chainId)) {
+      throw new Error('Invalid chainId');
+    }
+    const estimateInput = { ...txInfo };
+    if (Array.isArray(estimateInput.accessList)) {
+      estimateInput.accessList = estimateInput.accessList.map(entry => (
+        Array.isArray(entry) ? { address: entry[0], storageKeys: entry[1] } : entry
+      ));
+    }
+    const formattedForEstimate = cfxFormat.callTxAdvance(effectiveNetworkId)(estimateInput);
+    const { gasLimit, storageCollateralized } = await callRPC('cfx_estimateGasAndCollateral', formattedForEstimate);
+    if (!txInfo.gas) {
+      txInfo.gas = gasLimit;
+    }
+    if (!isDefined(txInfo.storageLimit)) {
+      txInfo.storageLimit = storageCollateralized;
+    }
+  }
   return txInfo;
 }
 

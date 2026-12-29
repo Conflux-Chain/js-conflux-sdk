@@ -49,8 +49,14 @@ function cloneTxOption(txOption) {
   if (Buffer.isBuffer(txOption.type) || txOption.type instanceof Uint8Array) {
     cloned.type = format.uInt(format.hex(txOption.type));
   }
+  let rawAccessList = null;
   if (Array.isArray(txOption.accessList)) {
-    cloned.accessList = txOption.accessList.map(entry => {
+    rawAccessList = txOption.accessList;
+  } else if (txOption.accessList && Array.isArray(txOption.accessList.entries)) {
+    rawAccessList = txOption.accessList.entries;
+  }
+  if (rawAccessList) {
+    cloned.accessList = rawAccessList.map(entry => {
       if (entry instanceof AccessListEntry) {
         return new AccessListEntry(entry.address, cloneStorageKeys(entry.storageKeys), entry.networkId);
       }

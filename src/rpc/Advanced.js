@@ -100,6 +100,9 @@ class AdvancedRPCUtilities {
     };
     const resolveEip1559FeeCap = async getBaseFee => {
       const feeDraft = {};
+      if (isDefined(options.maxFeePerGas)) {
+        feeDraft.maxFeePerGas = options.maxFeePerGas;
+      }
       if (isDefined(options.maxPriorityFeePerGas)) {
         feeDraft.maxPriorityFeePerGas = options.maxPriorityFeePerGas;
       }
@@ -110,17 +113,21 @@ class AdvancedRPCUtilities {
       return feeDraft;
     };
     const resolveFees = async () => {
-      if (isDefined(options.maxFeePerGas)) {
+      if (isDefined(options.maxFeePerGas) && isDefined(options.maxPriorityFeePerGas)) {
         return {
           price: options.maxFeePerGas,
           patch: {
             type: CONST.TRANSACTION_TYPE_EIP1559,
             maxFeePerGas: options.maxFeePerGas,
-            ...(isDefined(options.maxPriorityFeePerGas) ? { maxPriorityFeePerGas: options.maxPriorityFeePerGas } : {}),
+            maxPriorityFeePerGas: options.maxPriorityFeePerGas,
           },
         };
       }
-      if (normalizedType === CONST.TRANSACTION_TYPE_EIP1559 || isDefined(options.maxPriorityFeePerGas)) {
+      if (
+        normalizedType === CONST.TRANSACTION_TYPE_EIP1559
+        || isDefined(options.maxFeePerGas)
+        || isDefined(options.maxPriorityFeePerGas)
+      ) {
         const feeDraft = await resolveEip1559FeeCap(getBaseFeePerGas);
         return {
           price: feeDraft.maxFeePerGas,
@@ -158,12 +165,15 @@ class AdvancedRPCUtilities {
       };
     };
 
-    const [feeResult, balance] = await Promise.all([
-      resolveFees(),
+    const [{ feeResult, estimateResult }, balance] = await Promise.all([
+      (async () => {
+        const resolved = await resolveFees();
+        const estimateTx = { ...options, ...resolved.patch };
+        const estimated = await this.conflux.cfx.estimateGasAndCollateral(estimateTx, epochNumber);
+        return { feeResult: resolved, estimateResult: estimated };
+      })(),
       this.conflux.cfx.getBalance(options.from, epochNumber),
     ]);
-    const estimateTx = { ...txOptions, ...feeResult.patch };
-    const estimateResult = await this.conflux.cfx.estimateGasAndCollateral(estimateTx, epochNumber);
     const gasPrice = format.bigInt(feeResult.price);
     const txValue = format.bigInt(options.value || ZERO);
     const gasFee = JSBI.multiply(gasPrice, estimateResult.gasLimit);

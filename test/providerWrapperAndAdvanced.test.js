@@ -13,6 +13,7 @@ describe('Advanced.estimateGasAndCollateralAdvance and providerWrapper', () => {
       storageCollateralized: BigInt(0),
     });
     conflux.cfx.getBalance = async () => BigInt('1000000000000000000');
+    conflux.cfx.maxPriorityFeePerGas = async () => BigInt('1000000000');
     let checkedGasPrice;
     conflux.cfx.checkBalanceAgainstTransaction = async (_from, _to, _gas, gasPrice) => {
       checkedGasPrice = gasPrice;
