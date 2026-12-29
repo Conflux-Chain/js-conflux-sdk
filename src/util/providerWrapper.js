@@ -107,6 +107,15 @@ async function populateTxFees(txInfo, { getMaxPriorityFeePerGas, getLatestBlock,
   }
   if (!isDefined(txInfo.gasPrice)) {
     let fallbackPrice = JSBI.BigInt(MIN_GAS_PRICE);
+    if (!hasFetchedBaseFee) {
+      try {
+        await getBaseFeePerGas();
+      } catch (err) {
+        if (!isUnsupportedRpcMethodError(err)) {
+          throw err;
+        }
+      }
+    }
     if (getGasPrice) {
       try {
         const rpcPrice = await getGasPrice();
@@ -238,9 +247,12 @@ async function useConfluxPrepareTx(txInfo, callRPC, trustedNetworkId) {
   await Promise.all([
     callRPC('cfx_getStatus').then(status => {
       nodeStatus = status;
+      if (!status || !isDefined(status.chainId)) {
+        throw new Error('Unable to determine chainId from node status');
+      }
       if (!isDefined(txInfo.chainId)) {
-        txInfo.chainId = status && status.chainId;
-      } else if (status && isDefined(status.chainId) && format.uInt(txInfo.chainId) !== format.uInt(status.chainId)) {
+        txInfo.chainId = status.chainId;
+      } else if (format.uInt(txInfo.chainId) !== format.uInt(status.chainId)) {
         throw new Error(`transaction chainId (${txInfo.chainId}) does not match node chainId (${status.chainId})`);
       }
     }),

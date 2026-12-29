@@ -6,8 +6,7 @@ const {
   isDefined,
   normalizeEip1559GasPrice,
   validateFeeFields,
-  populateEip1559Fees,
-  isUnsupportedRpcMethodError,
+  resolveAutoTxFees,
 } = require('./txFee');
 
 const ZERO = JSBI.BigInt(0);
@@ -82,7 +81,6 @@ class AdvancedRPCUtilities {
       throw new Error('Can not check balance without `from`');
     }
     options = this.conflux._formatCallTx(txOptions);
-    const normalizedType = isDefined(options.type) ? format.uInt(options.type) : undefined;
     const getBaseFeePerGas = async () => {
       // The transaction's epochHeight does not select the RPC execution state.
       const targetEpoch = isDefined(epochNumber) ? epochNumber : CONST.EPOCH_NUMBER.LATEST_STATE;
@@ -92,78 +90,27 @@ class AdvancedRPCUtilities {
       }
       return block.baseFeePerGas;
     };
-    const resolveLegacyGasPrice = async () => {
-      if (isDefined(this.conflux.defaultGasPrice)) {
-        return this.conflux.defaultGasPrice;
-      }
-      const rpcGasPrice = await this.conflux.cfx.gasPrice();
-      return JSBI.equal(rpcGasPrice, ZERO) ? CONST.MIN_GAS_PRICE : rpcGasPrice;
-    };
-    const resolveEip1559FeeCap = async getBaseFee => {
-      const feeDraft = {};
-      if (isDefined(options.maxFeePerGas)) {
-        feeDraft.maxFeePerGas = options.maxFeePerGas;
-      }
-      if (isDefined(options.maxPriorityFeePerGas)) {
-        feeDraft.maxPriorityFeePerGas = options.maxPriorityFeePerGas;
-      }
-      await populateEip1559Fees(feeDraft, {
-        getMaxPriorityFeePerGas: () => this.conflux.cfx.maxPriorityFeePerGas(),
-        getBaseFeePerGas: getBaseFee,
-      });
-      return {
-        price: feeDraft.maxFeePerGas,
-        patch: {
-          type: CONST.TRANSACTION_TYPE_EIP1559,
-          ...feeDraft,
-        },
-      };
-    };
     const resolveFees = async () => {
-      if (
-        normalizedType === CONST.TRANSACTION_TYPE_EIP1559
-        || isDefined(options.maxFeePerGas)
-        || isDefined(options.maxPriorityFeePerGas)
-      ) {
-        return resolveEip1559FeeCap(getBaseFeePerGas);
-      }
-      if (isDefined(options.gasPrice)) {
-        return {
-          price: options.gasPrice,
-          patch: { gasPrice: options.gasPrice },
-        };
-      }
-      let detectedBaseFee;
-      if (!isDefined(normalizedType)) {
-        try {
-          detectedBaseFee = await getBaseFeePerGas();
-          if (isDefined(detectedBaseFee)) {
-            return await resolveEip1559FeeCap(() => Promise.resolve(detectedBaseFee));
-          }
-        } catch (err) {
-          if (!isUnsupportedRpcMethodError(err)) {
-            throw err;
-          }
-        }
-      }
-      let legacyPrice = await resolveLegacyGasPrice();
-      if (isDefined(detectedBaseFee)) {
-        const normalizedBaseFee = format.bigUInt(detectedBaseFee);
-        if (JSBI.greaterThan(normalizedBaseFee, format.bigUInt(legacyPrice))) {
-          legacyPrice = normalizedBaseFee;
-        }
-      }
+      const feeDraft = { ...options };
+      await resolveAutoTxFees(feeDraft, {
+        defaultGasPrice: this.conflux.defaultGasPrice,
+        getBaseFeePerGas,
+        getMaxPriorityFeePerGas: () => this.conflux.cfx.maxPriorityFeePerGas(),
+        getGasPrice: () => this.conflux.cfx.gasPrice(),
+      });
+      const price = feeDraft.type === CONST.TRANSACTION_TYPE_EIP1559
+        ? feeDraft.maxFeePerGas
+        : feeDraft.gasPrice;
       return {
-        price: legacyPrice,
-        patch: { gasPrice: legacyPrice },
+        price,
+        estimateTx: feeDraft,
       };
     };
 
     const [{ feeResult, estimateResult }, balance] = await Promise.all([
       (async () => {
         const resolved = await resolveFees();
-        const estimateTx = { ...options, ...resolved.patch };
-        const estimated = await this.conflux.cfx.estimateGasAndCollateral(estimateTx, epochNumber);
+        const estimated = await this.conflux.cfx.estimateGasAndCollateral(resolved.estimateTx, epochNumber);
         return { feeResult: resolved, estimateResult: estimated };
       })(),
       this.conflux.cfx.getBalance(options.from, epochNumber),

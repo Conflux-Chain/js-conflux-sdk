@@ -5,6 +5,7 @@ const { AccessListEntry } = require('../primitives/AccessList');
 
 // Double the base fee to allow for base fee increases before transaction inclusion.
 const BASE_FEE_MULTIPLIER = JSBI.BigInt(2);
+const ZERO = JSBI.BigInt(0);
 
 function cloneBinary(value) {
   if (Buffer.isBuffer(value) || value instanceof Uint8Array) {
@@ -161,7 +162,14 @@ function isUnsupportedRpcMethodError(err) {
   if (!err) {
     return false;
   }
-  if (err.code === -32601 || err.code === '-32601' || err.code === 4200 || err.code === '4200') {
+  if (
+    err.code === -32601
+    || err.code === '-32601'
+    || err.code === -32004
+    || err.code === '-32004'
+    || err.code === 4200
+    || err.code === '4200'
+  ) {
     return true;
   }
   if (isDefined(err.code)) {
@@ -169,6 +177,92 @@ function isUnsupportedRpcMethodError(err) {
   }
   const message = String(err.message || '');
   return /method\s+(?:not\s+found|not\s+supported|unsupported|does\s+not\s+exist)|the\s+method\s+.+\s+does\s+not\s+exist|unsupported\s+method/i.test(message);
+}
+
+async function resolveAutoTxFees(tx, {
+  defaultGasPrice,
+  getBaseFeePerGas,
+  getMaxPriorityFeePerGas,
+  getGasPrice,
+}) {
+  normalizeTxType(tx);
+  const { hasMaxFee, hasMaxPriority } = validateFeeFields(tx);
+
+  let baseFeePerGas;
+  let hasFetchedBaseFee = false;
+  const fetchBaseFeePerGas = async () => {
+    if (!hasFetchedBaseFee) {
+      baseFeePerGas = await getBaseFeePerGas();
+      hasFetchedBaseFee = true;
+    }
+    return baseFeePerGas;
+  };
+
+  let autoSelectedEip1559 = false;
+  const pre1559Type = tx.accessList ? CONST.TRANSACTION_TYPE_EIP2930 : CONST.TRANSACTION_TYPE_LEGACY;
+  if (!isDefined(tx.type)) {
+    if (hasMaxFee || hasMaxPriority) {
+      tx.type = CONST.TRANSACTION_TYPE_EIP1559;
+    } else {
+      try {
+        const detectedBaseFee = await fetchBaseFeePerGas();
+        if (isDefined(detectedBaseFee)) {
+          tx.type = CONST.TRANSACTION_TYPE_EIP1559;
+          autoSelectedEip1559 = true;
+        } else {
+          tx.type = pre1559Type;
+        }
+      } catch (err) {
+        if (!isUnsupportedRpcMethodError(err)) {
+          throw err;
+        }
+        tx.type = pre1559Type;
+      }
+    }
+  }
+
+  const populateLegacyGasPrice = async () => {
+    if (!isDefined(tx.gasPrice)) {
+      if (defaultGasPrice === undefined) {
+        const rpcGasPrice = await getGasPrice();
+        tx.gasPrice = JSBI.equal(format.bigUInt(rpcGasPrice), ZERO) ? CONST.MIN_GAS_PRICE : rpcGasPrice;
+      } else {
+        tx.gasPrice = defaultGasPrice;
+      }
+      if (isDefined(baseFeePerGas)) {
+        const normalizedBaseFee = format.bigUInt(baseFeePerGas);
+        if (JSBI.greaterThan(normalizedBaseFee, format.bigUInt(tx.gasPrice))) {
+          tx.gasPrice = normalizedBaseFee;
+        }
+      }
+    }
+    delete tx.maxFeePerGas;
+    delete tx.maxPriorityFeePerGas;
+  };
+
+  if (tx.type === CONST.TRANSACTION_TYPE_LEGACY || tx.type === CONST.TRANSACTION_TYPE_EIP2930) {
+    await populateLegacyGasPrice();
+  } else if (tx.type === CONST.TRANSACTION_TYPE_EIP1559) {
+    normalizeEip1559GasPrice(tx);
+    if (tx.gasPrice === null) {
+      delete tx.gasPrice;
+    }
+
+    try {
+      await populateEip1559Fees(tx, {
+        getMaxPriorityFeePerGas,
+        getBaseFeePerGas: fetchBaseFeePerGas,
+      });
+    } catch (err) {
+      if (!autoSelectedEip1559 || !isUnsupportedRpcMethodError(err)) {
+        throw err;
+      }
+      tx.type = pre1559Type;
+      await populateLegacyGasPrice();
+    }
+  }
+
+  return tx;
 }
 
 module.exports = {
@@ -179,4 +273,5 @@ module.exports = {
   validateFeeFields,
   populateEip1559Fees,
   isUnsupportedRpcMethodError,
+  resolveAutoTxFees,
 };

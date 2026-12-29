@@ -9,14 +9,8 @@ const PendingTransaction = require('../subscribe/PendingTransaction');
 const Contract = require('../contract');
 const RPCTypes = require('./types/index');
 const {
-  isDefined,
-  normalizeTxType,
-  normalizeEip1559GasPrice,
-  validateFeeFields,
-  populateEip1559Fees,
-  isUnsupportedRpcMethodError,
+  resolveAutoTxFees,
 } = require('./txFee');
-const JSBI = require('../util/jsbi');
 
 /**
  * @typedef { import('../Transaction').TransactionMeta } TransactionMeta
@@ -499,46 +493,18 @@ class CFX extends RPCMethodFactory {
       options.epochHeight = await this.epochNumber();
     }
 
-    normalizeTxType(options);
-    const { hasMaxFee, hasMaxPriority } = validateFeeFields(options);
-
-    // auto detect transaction type
-    let baseFeePerGas;
-    let hasFetchedBaseFee = false;
-    const getBaseFeePerGas = async () => {
-      if (!hasFetchedBaseFee) {
+    await resolveAutoTxFees(options, {
+      defaultGasPrice,
+      getBaseFeePerGas: async () => {
         const block = await this.getBlockByEpochNumber(options.epochHeight, false);
         if (!block) {
           throw new Error(`Block not found for epoch ${options.epochHeight}`);
         }
-        baseFeePerGas = block.baseFeePerGas;
-        hasFetchedBaseFee = true;
-      }
-      return baseFeePerGas;
-    };
-
-    let autoSelectedEip1559 = false;
-    const pre1559Type = options.accessList ? CONST.TRANSACTION_TYPE_EIP2930 : CONST.TRANSACTION_TYPE_LEGACY;
-    if (!isDefined(options.type)) {
-      if (hasMaxFee || hasMaxPriority) {
-        options.type = CONST.TRANSACTION_TYPE_EIP1559;
-      } else {
-        try {
-          const detectedBaseFee = await getBaseFeePerGas();
-          if (isDefined(detectedBaseFee)) {
-            options.type = CONST.TRANSACTION_TYPE_EIP1559;
-            autoSelectedEip1559 = true;
-          } else {
-            options.type = pre1559Type;
-          }
-        } catch (err) {
-          if (!isUnsupportedRpcMethodError(err)) {
-            throw err;
-          }
-          options.type = pre1559Type;
-        }
-      }
-    }
+        return block.baseFeePerGas;
+      },
+      getMaxPriorityFeePerGas: () => this.maxPriorityFeePerGas(),
+      getGasPrice: () => this.gasPrice(),
+    });
 
     if (options.gas === undefined || options.storageLimit === undefined) {
       let gas;
@@ -560,50 +526,6 @@ class CFX extends RPCMethodFactory {
 
       if (options.storageLimit === undefined) {
         options.storageLimit = storageLimit;
-      }
-    }
-
-    const populateLegacyGasPrice = async () => {
-      if (!isDefined(options.gasPrice)) {
-        if (defaultGasPrice === undefined) {
-          const gasPrice = await this.gasPrice();
-          options.gasPrice = Number(gasPrice) === 0 ? CONST.MIN_GAS_PRICE : gasPrice;
-        } else {
-          options.gasPrice = defaultGasPrice;
-        }
-        if (isDefined(baseFeePerGas)) {
-          const normalizedBaseFee = format.bigUInt(baseFeePerGas);
-          if (JSBI.greaterThan(normalizedBaseFee, format.bigUInt(options.gasPrice))) {
-            options.gasPrice = normalizedBaseFee;
-          }
-        }
-      }
-      delete options.maxFeePerGas;
-      delete options.maxPriorityFeePerGas;
-    };
-
-    // auto fill gasPrice
-    if (options.type === CONST.TRANSACTION_TYPE_LEGACY || options.type === CONST.TRANSACTION_TYPE_EIP2930) {
-      await populateLegacyGasPrice();
-    }
-    // auto fill maxPriorityFeePerGas and maxFeePerGas
-    if (options.type === CONST.TRANSACTION_TYPE_EIP1559) {
-      normalizeEip1559GasPrice(options);
-      if (options.gasPrice === null) {
-        delete options.gasPrice;
-      }
-
-      try {
-        await populateEip1559Fees(options, {
-          getMaxPriorityFeePerGas: () => this.maxPriorityFeePerGas(),
-          getBaseFeePerGas,
-        });
-      } catch (err) {
-        if (!autoSelectedEip1559 || !isUnsupportedRpcMethodError(err)) {
-          throw err;
-        }
-        options.type = pre1559Type;
-        await populateLegacyGasPrice();
       }
     }
 
