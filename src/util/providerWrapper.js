@@ -9,7 +9,16 @@ function isEip1559Tx(txInfo) {
     || (!isDefined(txInfo.type) && (isDefined(txInfo.maxFeePerGas) || isDefined(txInfo.maxPriorityFeePerGas)));
 }
 
-async function populateTxFees(txInfo, { getMaxPriorityFeePerGas, getBlock }) {
+async function populateTxFees(txInfo, { getMaxPriorityFeePerGas, getLatestBlock }) {
+  if (txInfo.gasPrice === null) {
+    delete txInfo.gasPrice;
+  }
+  if (txInfo.maxFeePerGas === null) {
+    delete txInfo.maxFeePerGas;
+  }
+  if (txInfo.maxPriorityFeePerGas === null) {
+    delete txInfo.maxPriorityFeePerGas;
+  }
   normalizeTxType(txInfo);
   if (
     txInfo.type === TRANSACTION_TYPE_EIP1559
@@ -28,7 +37,7 @@ async function populateTxFees(txInfo, { getMaxPriorityFeePerGas, getBlock }) {
     await populateEip1559Fees(txInfo, {
       getMaxPriorityFeePerGas,
       getBaseFeePerGas: async () => {
-        const block = await getBlock(format.epochNumber(txInfo.epochHeight));
+        const block = await getLatestBlock();
         return block && block.baseFeePerGas;
       },
     });
@@ -70,7 +79,7 @@ async function useEthereumPrepareTx(txInfo, callRPC) {
   }
   await populateTxFees(txInfo, {
     getMaxPriorityFeePerGas: () => callRPC({ method: 'eth_maxPriorityFeePerGas', params: [] }),
-    getBlock: blockNumber => callRPC({ method: 'eth_getBlockByNumber', params: [blockNumber, false] }),
+    getLatestBlock: () => callRPC({ method: 'eth_getBlockByNumber', params: ['latest', false] }),
   });
   if (!txInfo.nonce) {
     txInfo.nonce = await callRPC({ method: 'eth_getTransactionCount', params: [txInfo.from] });
@@ -127,7 +136,7 @@ async function useConfluxPrepareTx(txInfo, callRPC) {
   }
   await populateTxFees(txInfo, {
     getMaxPriorityFeePerGas: () => callRPC('cfx_maxPriorityFeePerGas'),
-    getBlock: epochNumber => callRPC('cfx_getBlockByEpochNumber', epochNumber, false),
+    getLatestBlock: () => callRPC('cfx_getBlockByEpochNumber', 'latest_state', false),
   });
   if (!txInfo.nonce) {
     txInfo.nonce = await callRPC('cfx_getNextNonce', txInfo.from);
