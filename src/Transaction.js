@@ -4,6 +4,7 @@ const format = require('./util/format');
 const cfxFormat = require('./rpc/types/formatter');
 const { AccessList } = require('./primitives/AccessList');
 const { assertTxAddressNetwork } = require('./util/address');
+const { validateFeeFields } = require('./rpc/txFee');
 const {
   TXRLP_TYPE_PREFIX_2930,
   TXRLP_TYPE_PREFIX_1559,
@@ -15,6 +16,42 @@ const {
 /**
  * @typedef {import('./rpc/types/formatter').CallRequest} TransactionMeta
  */
+
+function assertCanonicalRlpUint(buf, name) {
+  if (!Buffer.isBuffer(buf)) {
+    throw new Error(`Invalid RLP integer field "${name}": expected Buffer`);
+  }
+  if (buf.length > 0 && buf[0] === 0) {
+    throw new Error(`Non-canonical RLP integer encoding for "${name}"`);
+  }
+}
+
+function assertRlpTxStructure(decoded, expectedInnerLen) {
+  if (!Array.isArray(decoded) || decoded.length !== 4) {
+    throw new Error('Invalid RLP transaction structure: expected 4-element outer list');
+  }
+  if (!Array.isArray(decoded[0]) || decoded[0].length !== expectedInnerLen) {
+    throw new Error(`Invalid RLP transaction payload: expected ${expectedInnerLen} fields`);
+  }
+}
+
+function assertRlpAccessList(accessList) {
+  if (!Array.isArray(accessList)) {
+    throw new Error('Invalid RLP field "accessList": expected list');
+  }
+  for (const entry of accessList) {
+    if (!Array.isArray(entry) || entry.length !== 2) {
+      throw new Error('Invalid RLP accessList entry: expected [address, storageKeys]');
+    }
+    const [address, storageKeys] = entry;
+    if (!Buffer.isBuffer(address)) {
+      throw new Error('Invalid RLP accessList address: expected Buffer');
+    }
+    if (!Array.isArray(storageKeys) || !storageKeys.every(Buffer.isBuffer)) {
+      throw new Error('Invalid RLP accessList storageKeys: expected list of Buffers');
+    }
+  }
+}
 
 class Transaction {
   /**
@@ -43,6 +80,21 @@ class Transaction {
   }
 
   static formatTxMeta({ nonce, gas, to, value, storageLimit, epochHeight, chainId, data, r, s, v }) {
+    assertCanonicalRlpUint(nonce, 'nonce');
+    assertCanonicalRlpUint(gas, 'gas');
+    assertCanonicalRlpUint(value, 'value');
+    assertCanonicalRlpUint(storageLimit, 'storageLimit');
+    assertCanonicalRlpUint(epochHeight, 'epochHeight');
+    assertCanonicalRlpUint(chainId, 'chainId');
+    assertCanonicalRlpUint(v, 'v');
+    assertCanonicalRlpUint(r, 'r');
+    assertCanonicalRlpUint(s, 's');
+    if (!Buffer.isBuffer(to) || (to.length !== 0 && to.length !== 20)) {
+      throw new Error('Invalid RLP field "to": expected an empty or 20-byte Buffer');
+    }
+    if (!Buffer.isBuffer(data)) {
+      throw new Error('Invalid RLP field "data": expected Buffer');
+    }
     const chainIdNum = format.uInt(chainId);
     return {
       nonce: format.bigIntFromBuffer(nonce),
@@ -60,13 +112,16 @@ class Transaction {
   }
 
   static decodeLegacy(raw) {
+    const decoded = rlp.decode(raw);
+    assertRlpTxStructure(decoded, 9);
     const [
       [nonce, gasPrice, gas, to, value, storageLimit, epochHeight, chainId, data],
       v,
       r,
       s,
-    ] = rlp.decode(raw);
+    ] = decoded;
 
+    assertCanonicalRlpUint(gasPrice, 'gasPrice');
     const formatedMeta = Transaction.formatTxMeta({ nonce, gas, to, value, storageLimit, epochHeight, chainId, data, r, s, v });
     const tx = new Transaction({
       type: TRANSACTION_TYPE_LEGACY,
@@ -78,13 +133,17 @@ class Transaction {
   }
 
   static decode2930(raw) {
+    const decoded = rlp.decode(raw);
+    assertRlpTxStructure(decoded, 10);
     const [
       [nonce, gasPrice, gas, to, value, storageLimit, epochHeight, chainId, data, accessList],
       v,
       r,
       s,
-    ] = rlp.decode(raw);
+    ] = decoded;
 
+    assertCanonicalRlpUint(gasPrice, 'gasPrice');
+    assertRlpAccessList(accessList);
     const formatedMeta = Transaction.formatTxMeta({ nonce, gas, to, value, storageLimit, epochHeight, chainId, data, r, s, v });
     const tx = new Transaction({
       type: TRANSACTION_TYPE_EIP2930,
@@ -97,13 +156,18 @@ class Transaction {
   }
 
   static decode1559(raw) {
+    const decoded = rlp.decode(raw);
+    assertRlpTxStructure(decoded, 11);
     const [
       [nonce, maxPriorityFeePerGas, maxFeePerGas, gas, to, value, storageLimit, epochHeight, chainId, data, accessList],
       v,
       r,
       s,
-    ] = rlp.decode(raw);
+    ] = decoded;
 
+    assertCanonicalRlpUint(maxPriorityFeePerGas, 'maxPriorityFeePerGas');
+    assertCanonicalRlpUint(maxFeePerGas, 'maxFeePerGas');
+    assertRlpAccessList(accessList);
     const formatedMeta = Transaction.formatTxMeta({ nonce, gas, to, value, storageLimit, epochHeight, chainId, data, r, s, v });
 
     const tx = new Transaction({
@@ -158,6 +222,7 @@ class Transaction {
     accessList,
     maxPriorityFeePerGas,
     maxFeePerGas,
+    networkId,
   }) {
     this.type = type;
     this.from = from;
@@ -176,6 +241,9 @@ class Transaction {
     this.accessList = accessList ? new AccessList(accessList) : undefined;
     this.maxPriorityFeePerGas = maxPriorityFeePerGas;
     this.maxFeePerGas = maxFeePerGas;
+    if (networkId !== undefined && networkId !== null) {
+      Reflect.defineProperty(this, '_networkId', { value: networkId, configurable: true });
+    }
   }
 
   /**
@@ -207,15 +275,16 @@ class Transaction {
       throw new Error('`chainId` is required to sign a transaction');
     }
     // the same network as the `from` address below
-    assertTxAddressNetwork(this, networkId || this.chainId);
+    const expectedNetworkId = networkId || this._networkId || this.chainId;
     const privateKeyBuffer = format.hexBuffer(privateKey);
-    const { r, s, v } = ecdsaSign(keccak256(this.encode(false)), privateKeyBuffer);
+    const { r, s, v } = ecdsaSign(keccak256(this.encode(false, expectedNetworkId)), privateKeyBuffer);
     this.r = format.hex(r);
     this.s = format.hex(s);
     this.v = v;
 
     const addressBuffer = privateKeyToAddress(privateKeyBuffer);
-    this.from = format.address(addressBuffer, networkId || this.chainId);
+    this.from = format.address(addressBuffer, expectedNetworkId);
+    Reflect.defineProperty(this, '_networkId', { value: expectedNetworkId, configurable: true });
 
     return this;
   }
@@ -264,15 +333,36 @@ class Transaction {
     return this.accessList ? this.accessList.encode() : [];
   }
 
+  _validateFields(type) {
+    validateFeeFields({
+      type,
+      gasPrice: this.gasPrice,
+      maxFeePerGas: this.maxFeePerGas,
+      maxPriorityFeePerGas: this.maxPriorityFeePerGas,
+    });
+    if (type === TRANSACTION_TYPE_LEGACY && this.accessList !== undefined && this.accessList !== null) {
+      throw new Error('Legacy transaction cannot specify accessList');
+    }
+  }
+
   /**
    * Encode rlp.
    *
    * @param {boolean} [includeSignature=false] - Whether or not to include the signature.
+   * @param {number} [networkId] - Optional network id to validate addresses against.
    * @return {Buffer}
    */
-  encode(includeSignature) {
+  encode(includeSignature, networkId) {
+    const expectedNetworkId = networkId !== undefined && networkId !== null
+      ? networkId
+      : this._networkId;
+    if (expectedNetworkId !== undefined && expectedNetworkId !== null) {
+      assertTxAddressNetwork(this, expectedNetworkId);
+    }
+    const type = this.txType();
+    this._validateFields(type);
     let raw;
-    if (this.txType() === TRANSACTION_TYPE_LEGACY) { // legacy transaction
+    if (type === TRANSACTION_TYPE_LEGACY) { // legacy transaction
       const { nonce, gasPrice, gas, to, value, storageLimit, epochHeight, chainId, data, v, r, s } = cfxFormat.signTx(this);
 
       raw = includeSignature
