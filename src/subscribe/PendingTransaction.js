@@ -71,6 +71,12 @@ class PendingTransaction {
     for (let lastTime = startTime; lastTime < startTime + timeout; lastTime = Date.now()) {
       const transaction = await this.get();
       if (transaction && transaction.blockHash) {
+        if (
+          typeof transaction.hash !== 'string'
+          || transaction.hash.toLowerCase() !== String(transactionHash).toLowerCase()
+        ) {
+          throw new Error(`transaction "${transactionHash}" hash mismatch, got "${transaction.hash}"`);
+        }
         return transaction;
       }
 

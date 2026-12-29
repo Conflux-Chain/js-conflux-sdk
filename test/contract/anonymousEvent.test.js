@@ -47,6 +47,7 @@ test('anonymous event getLogs sends matching topics and decodes logs', async () 
   const call = jest.spyOn(conflux.provider, 'call');
   call.mockReturnValueOnce([
     {
+      address: ADDRESS,
       epochNumber: '0x0',
       logIndex: '0x0',
       transactionIndex: '0x0',

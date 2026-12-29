@@ -159,6 +159,7 @@ test('contract.getLogs', async () => {
   const topics = [format.keccak256('StringEvent(string)'), format.keccak256('string')];
   call.mockReturnValueOnce([
     {
+      address,
       epochNumber: '0x0',
       logIndex: '0x0',
       transactionIndex: '0x0',

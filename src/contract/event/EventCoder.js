@@ -138,7 +138,7 @@ class EventCoder {
         return coder.decodeTopic(topic);
       } else {
         const dataIndex = notIndexedOffset++; // eslint-disable-line no-plusplus
-        return notIndexedNamedTuple[component.name || dataIndex];
+        return notIndexedNamedTuple[dataIndex];
       }
     });
 

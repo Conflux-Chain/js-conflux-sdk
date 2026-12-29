@@ -119,7 +119,8 @@ class FunctionCoder {
       coder: this.fullName,
     });
 
-    return tuple.length <= 1 ? tuple[0] : tuple;
+    const outputCount = this.outputCoder.size;
+    return outputCount <= 1 ? tuple[0] : tuple;
   }
 }
 
