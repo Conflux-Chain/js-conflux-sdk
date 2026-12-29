@@ -95,11 +95,15 @@ class BatchRequester {
         (req.method === SEND_TX_METHOD || req.method === SEND_RAW_TX_METHOD) && req.params[0]
       ));
       const ctx = hasTxRequests ? this.conflux._captureNetworkContext() : null;
-      const workingRequests = this.requests.map(req => (
-        req.method === SEND_TX_METHOD && req.params[0]
-          ? { ...req, params: [cloneTxOption(req.params[0]), ...req.params.slice(1)] }
-          : req
-      ));
+      const workingRequests = this.requests.map(req => {
+        if (req.method === SEND_TX_METHOD && req.params[0]) {
+          return { ...req, params: [cloneTxOption(req.params[0]), ...req.params.slice(1)] };
+        }
+        if (req.method === SEND_RAW_TX_METHOD && req.params[0]) {
+          return { ...req, params: [format.hex(req.params[0]), ...req.params.slice(1)] };
+        }
+        return req;
+      });
       const nonceState = {
         accountNextNonces: { ...this.accountNextNonces },
         accountUsedNonces: Object.fromEntries(
@@ -111,7 +115,7 @@ class BatchRequester {
       const _requests = [];
       const expectedChainId = await this._prepareTxCommonInfo(workingRequests);
       await this._prepareTxNonce(workingRequests, nonceState, expectedChainId);
-      await this._prepareGasAndStorage(workingRequests);
+      await this._prepareGasAndStorage(workingRequests, ctx);
       if (ctx) {
         this.conflux._assertNetworkContext(ctx, 'batch execute');
       }
@@ -390,7 +394,7 @@ class BatchRequester {
     return expectedChainId;
   }
 
-  async _prepareGasAndStorage(requests = this.requests) {
+  async _prepareGasAndStorage(requests = this.requests, ctx = null) {
     // eslint-disable-next-line no-plusplus
     for (let i = 0; i < requests.length; i++) {
       const req = requests[i];
@@ -399,6 +403,9 @@ class BatchRequester {
         const missingGas = req.params[0].gas === undefined || req.params[0].gas === null;
         const missingStorageLimit = req.params[0].storageLimit === undefined || req.params[0].storageLimit === null;
         if (missingGas || missingStorageLimit) {
+          if (ctx) {
+            this.conflux._assertNetworkContext(ctx, 'batch execute');
+          }
           const estimateTx = { ...req.params[0] };
           if (missingGas) {
             delete estimateTx.gas;

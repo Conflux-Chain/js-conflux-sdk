@@ -512,18 +512,21 @@ class CFX extends RPCMethodFactory {
     const { hasMaxFee, hasMaxPriority } = validateFeeFields(tx);
 
     const expectedChainId = await this.conflux._resolveExpectedChainId();
+    this.conflux._assertNetworkContext(ctx, 'populateTransaction');
     addressUtil.assertTxChainId(tx, expectedChainId);
 
     tx.from = this._formatAddress(tx.from);
 
     if (tx.nonce === undefined) {
       tx.nonce = await this.conflux.advanced.getNextUsableNonce(tx.from);
+      this.conflux._assertNetworkContext(ctx, 'populateTransaction');
     }
 
     tx.chainId = expectedChainId;
 
     if (tx.epochHeight === undefined) {
       tx.epochHeight = await this.epochNumber();
+      this.conflux._assertNetworkContext(ctx, 'populateTransaction');
     }
 
     // auto detect transaction type
@@ -531,7 +534,9 @@ class CFX extends RPCMethodFactory {
     let hasFetchedBaseFee = false;
     const getBaseFeePerGas = async () => {
       if (!hasFetchedBaseFee) {
+        this.conflux._assertNetworkContext(ctx, 'populateTransaction');
         const block = await this.getBlockByEpochNumber(tx.epochHeight, false);
+        this.conflux._assertNetworkContext(ctx, 'populateTransaction');
         if (!block) {
           throw new Error(`Block not found for epoch ${tx.epochHeight}`);
         }
@@ -567,7 +572,9 @@ class CFX extends RPCMethodFactory {
         gas = CONST.TRANSACTION_GAS;
         storageLimit = CONST.TRANSACTION_STORAGE_LIMIT;
       } else {
+        this.conflux._assertNetworkContext(ctx, 'populateTransaction');
         const { gasUsed, storageCollateralized } = await this.estimateGasAndCollateral(tx);
+        this.conflux._assertNetworkContext(ctx, 'populateTransaction');
         gas = gasUsed;
         storageLimit = storageCollateralized;
       }
@@ -585,6 +592,7 @@ class CFX extends RPCMethodFactory {
     if (tx.type === CONST.TRANSACTION_TYPE_LEGACY || tx.type === CONST.TRANSACTION_TYPE_EIP2930) {
       if (!isDefined(tx.gasPrice)) {
         if (defaultGasPrice === undefined) {
+          this.conflux._assertNetworkContext(ctx, 'populateTransaction');
           const gasPrice = await this.gasPrice();
           tx.gasPrice = Number(gasPrice) === 0 ? CONST.MIN_GAS_PRICE : gasPrice;
         } else {
@@ -596,8 +604,12 @@ class CFX extends RPCMethodFactory {
     }
     // auto fill maxPriorityFeePerGas and maxFeePerGas
     if (tx.type === CONST.TRANSACTION_TYPE_EIP1559) {
+      this.conflux._assertNetworkContext(ctx, 'populateTransaction');
       await populateEip1559Fees(tx, {
-        getMaxPriorityFeePerGas: () => this.maxPriorityFeePerGas(),
+        getMaxPriorityFeePerGas: () => {
+          this.conflux._assertNetworkContext(ctx, 'populateTransaction');
+          return this.maxPriorityFeePerGas();
+        },
         getBaseFeePerGas,
       });
     }

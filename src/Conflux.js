@@ -347,23 +347,47 @@ class Conflux {
       return this._configuredNetworkId;
     }
     const ctx = this._captureNetworkContext();
-    const status = await this.getStatus();
-    this._assertNetworkContext(ctx, 'chainId discovery');
     if (
-      this.networkId !== undefined
-      && this.networkId !== null
-      && status
-      && status.networkId !== undefined
-      && status.networkId !== null
-      && Number(status.networkId) !== Number(this.networkId)
+      this._chainIdDiscovery
+      && this._chainIdDiscovery.provider === ctx.provider
+      && this._chainIdDiscovery.url === ctx.url
+      && this._chainIdDiscovery.gen === ctx.gen
     ) {
-      throw new Error(`node networkId (${status.networkId}) does not match configured networkId (${this.networkId})`);
+      return this._chainIdDiscovery.promise;
     }
-    if (!status || status.chainId === undefined || status.chainId === null) {
-      throw new Error('Unable to determine chainId from node status');
-    }
-    this._setDiscoveredChainId(status.chainId, ctx.provider, ctx.url);
-    return this.chainId;
+    const discovery = {
+      provider: ctx.provider,
+      url: ctx.url,
+      gen: ctx.gen,
+      promise: null,
+    };
+    discovery.promise = (async () => {
+      try {
+        const status = await this.getStatus();
+        this._assertNetworkContext(ctx, 'chainId discovery');
+        if (
+          this.networkId !== undefined
+          && this.networkId !== null
+          && status
+          && status.networkId !== undefined
+          && status.networkId !== null
+          && Number(status.networkId) !== Number(this.networkId)
+        ) {
+          throw new Error(`node networkId (${status.networkId}) does not match configured networkId (${this.networkId})`);
+        }
+        if (!status || status.chainId === undefined || status.chainId === null) {
+          throw new Error('Unable to determine chainId from node status');
+        }
+        this._setDiscoveredChainId(status.chainId, ctx.provider, ctx.url);
+        return this.chainId;
+      } finally {
+        if (this._chainIdDiscovery === discovery) {
+          this._chainIdDiscovery = null;
+        }
+      }
+    })();
+    this._chainIdDiscovery = discovery;
+    return discovery.promise;
   }
 
   /**

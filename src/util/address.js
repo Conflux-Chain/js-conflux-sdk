@@ -226,23 +226,24 @@ function assertTxChainId(tx, expectedChainId) {
         throw new Error(`transaction chainId (${actual}) does not match expected chainId (${expected})`);
       }
     }
+    return actual;
   }
+  return undefined;
 }
 
 function prepareTxChainId(tx, expectedChainId) {
-  assertTxChainId(tx, expectedChainId);
+  const actual = assertTxChainId(tx, expectedChainId);
   if (!tx || typeof tx !== 'object') {
     return tx;
   }
-  if (tx.chainId === undefined || tx.chainId === null) {
+  if (actual === undefined) {
     if (expectedChainId !== undefined && expectedChainId !== null) {
       return { ...tx, chainId: normalizeChainId(expectedChainId) };
     }
     return tx;
   }
-  const normalized = normalizeChainId(tx.chainId);
-  if (normalized !== tx.chainId) {
-    return { ...tx, chainId: normalized };
+  if (actual !== tx.chainId) {
+    return { ...tx, chainId: actual };
   }
   return tx;
 }
