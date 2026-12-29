@@ -110,33 +110,21 @@ class AdvancedRPCUtilities {
         getMaxPriorityFeePerGas: () => this.conflux.cfx.maxPriorityFeePerGas(),
         getBaseFeePerGas: getBaseFee,
       });
-      return feeDraft;
+      return {
+        price: feeDraft.maxFeePerGas,
+        patch: {
+          type: CONST.TRANSACTION_TYPE_EIP1559,
+          ...feeDraft,
+        },
+      };
     };
     const resolveFees = async () => {
-      if (isDefined(options.maxFeePerGas) && isDefined(options.maxPriorityFeePerGas)) {
-        return {
-          price: options.maxFeePerGas,
-          patch: {
-            type: CONST.TRANSACTION_TYPE_EIP1559,
-            maxFeePerGas: options.maxFeePerGas,
-            maxPriorityFeePerGas: options.maxPriorityFeePerGas,
-          },
-        };
-      }
       if (
         normalizedType === CONST.TRANSACTION_TYPE_EIP1559
         || isDefined(options.maxFeePerGas)
         || isDefined(options.maxPriorityFeePerGas)
       ) {
-        const feeDraft = await resolveEip1559FeeCap(getBaseFeePerGas);
-        return {
-          price: feeDraft.maxFeePerGas,
-          patch: {
-            type: CONST.TRANSACTION_TYPE_EIP1559,
-            maxFeePerGas: feeDraft.maxFeePerGas,
-            maxPriorityFeePerGas: feeDraft.maxPriorityFeePerGas,
-          },
-        };
+        return resolveEip1559FeeCap(getBaseFeePerGas);
       }
       if (isDefined(options.gasPrice)) {
         return {
@@ -147,15 +135,7 @@ class AdvancedRPCUtilities {
       if (!isDefined(normalizedType)) {
         const detectedBaseFee = await getBaseFeePerGas();
         if (isDefined(detectedBaseFee)) {
-          const feeDraft = await resolveEip1559FeeCap(() => Promise.resolve(detectedBaseFee));
-          return {
-            price: feeDraft.maxFeePerGas,
-            patch: {
-              type: CONST.TRANSACTION_TYPE_EIP1559,
-              maxFeePerGas: feeDraft.maxFeePerGas,
-              maxPriorityFeePerGas: feeDraft.maxPriorityFeePerGas,
-            },
-          };
+          return resolveEip1559FeeCap(() => Promise.resolve(detectedBaseFee));
         }
       }
       const legacyPrice = await resolveLegacyGasPrice();

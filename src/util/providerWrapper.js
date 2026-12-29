@@ -63,6 +63,17 @@ function prepareAndValidateFees(txInfo) {
   validateFeeFields(txInfo);
 }
 
+function isUnsupportedFeeDiscoveryError(err) {
+  if (!err) {
+    return false;
+  }
+  if (err.code === -32601 || err.code === '-32601' || err.code === 4200) {
+    return true;
+  }
+  const message = String(err.message || '');
+  return /method not found|not supported|unsupported|does not exist/i.test(message);
+}
+
 async function populateTxFees(txInfo, { getMaxPriorityFeePerGas, getLatestBlock }) {
   let cachedBaseFee;
   let hasFetchedBaseFee = false;
@@ -74,29 +85,53 @@ async function populateTxFees(txInfo, { getMaxPriorityFeePerGas, getLatestBlock 
     }
     return cachedBaseFee;
   };
-  let shouldUseEip1559 = isEip1559Tx(txInfo);
-  if (!shouldUseEip1559 && !isDefined(txInfo.type) && !isDefined(txInfo.gasPrice)) {
-    const detectedBaseFee = await getBaseFeePerGas();
-    if (isDefined(detectedBaseFee)) {
-      shouldUseEip1559 = true;
-    }
-  }
-  if (shouldUseEip1559) {
+  if (isEip1559Tx(txInfo)) {
     txInfo.type = TRANSACTION_TYPE_EIP1559;
     await populateEip1559Fees(txInfo, {
       getMaxPriorityFeePerGas,
       getBaseFeePerGas,
     });
-  } else if (!isDefined(txInfo.gasPrice)) {
+    return;
+  }
+  if (!isDefined(txInfo.type) && !isDefined(txInfo.gasPrice)) {
+    const detectedBaseFee = await getBaseFeePerGas();
+    if (isDefined(detectedBaseFee)) {
+      const draft = cloneTxOption(txInfo);
+      draft.type = TRANSACTION_TYPE_EIP1559;
+      try {
+        await populateEip1559Fees(draft, {
+          getMaxPriorityFeePerGas,
+          getBaseFeePerGas,
+        });
+        txInfo.type = draft.type;
+        txInfo.maxFeePerGas = draft.maxFeePerGas;
+        txInfo.maxPriorityFeePerGas = draft.maxPriorityFeePerGas;
+        return;
+      } catch (err) {
+        if (!isUnsupportedFeeDiscoveryError(err)) {
+          throw err;
+        }
+      }
+    }
+  }
+  if (!isDefined(txInfo.gasPrice)) {
     txInfo.gasPrice = MIN_GAS_PRICE;
   }
 }
 
-async function useEthereumPrepareTx(txInfo, callRPC) {
+async function useEthereumPrepareTx(txInfo, callRPC, trustedNetworkId) {
+  let connectedChainId;
   await Promise.all([
-    !txInfo.chainId
-      ? callRPC({ method: 'eth_chainId' }).then(chainId => { txInfo.chainId = chainId; })
-      : Promise.resolve(),
+    callRPC({ method: 'eth_chainId' }).then(chainId => {
+      connectedChainId = chainId;
+      if (isDefined(txInfo.chainId)) {
+        if (format.uInt(txInfo.chainId) !== format.uInt(chainId)) {
+          throw new Error(`transaction chainId (${txInfo.chainId}) does not match connected chainId (${chainId})`);
+        }
+      } else {
+        txInfo.chainId = chainId;
+      }
+    }),
     !isDefined(txInfo.epochHeight)
       ? callRPC({ method: 'eth_blockNumber', params: [] }).then(epochHeight => { txInfo.epochHeight = epochHeight; })
       : Promise.resolve(),
@@ -111,7 +146,13 @@ async function useEthereumPrepareTx(txInfo, callRPC) {
       ? callRPC({ method: 'eth_getTransactionCount', params: [txInfo.from] }).then(nonce => { txInfo.nonce = nonce; })
       : Promise.resolve(),
   ]);
-  assertTxAddressNetwork(txInfo, isDefined(txInfo.networkId) ? txInfo.networkId : format.uInt(txInfo.chainId));
+  const effectiveNetworkId = isDefined(trustedNetworkId)
+    ? format.uInt(trustedNetworkId)
+    : format.uInt(connectedChainId);
+  if (isDefined(txInfo.networkId) && format.uInt(txInfo.networkId) !== effectiveNetworkId) {
+    throw new Error(`transaction networkId (${txInfo.networkId}) does not match expected networkId (${effectiveNetworkId})`);
+  }
+  assertTxAddressNetwork(txInfo, effectiveNetworkId);
 }
 
 function hasConfluxPrefix(txInfo) {
@@ -132,10 +173,13 @@ function hasConfluxPrefix(txInfo) {
   return addresses.some(addr => isDefined(addr) && hasNetworkPrefix(String(addr)));
 }
 
-function wrapEthereum(provider) {
+function wrapEthereum(provider, options = {}) {
   if (typeof ethereum === 'undefined') {
     throw new Error('MetaMask is not installed!');
   }
+  const trustedNetworkId = options && isDefined(options.networkId)
+    ? format.uInt(options.networkId)
+    : undefined;
   const originRequest = provider.request.bind(provider);
 
   async function request(payload) {
@@ -151,7 +195,8 @@ function wrapEthereum(provider) {
     const rawType = isDefined(txInfo.type) ? format.uInt(txInfo.type) : undefined;
     const isDynamicOrTypedEth = (rawType !== undefined && rawType >= TRANSACTION_TYPE_EIP2930)
       || isDefined(txInfo.maxFeePerGas)
-      || isDefined(txInfo.maxPriorityFeePerGas);
+      || isDefined(txInfo.maxPriorityFeePerGas)
+      || (rawType === undefined && isDefined(txInfo.accessList));
     if (!hasConfluxFields && isDynamicOrTypedEth) {
       return originRequest(payload);
     }
@@ -160,7 +205,7 @@ function wrapEthereum(provider) {
     if (!preparedTx.gas || !isDefined(preparedTx.storageLimit)) {
       throw new Error("'gas' and 'storageLimit' field is needed");
     }
-    await useEthereumPrepareTx(preparedTx, originRequest);
+    await useEthereumPrepareTx(preparedTx, originRequest, trustedNetworkId);
     const rawTx = await signWithMetaMask(preparedTx);
     return originRequest({
       method: 'eth_sendRawTransaction',
@@ -182,6 +227,8 @@ async function useConfluxPrepareTx(txInfo, callRPC) {
       ? callRPC('cfx_getStatus').then(status => {
         if (!txInfo.chainId) {
           txInfo.chainId = status.chainId;
+        } else if (isDefined(status.chainId) && format.uInt(txInfo.chainId) !== format.uInt(status.chainId)) {
+          throw new Error(`transaction chainId (${txInfo.chainId}) does not match node chainId (${status.chainId})`);
         }
         if (isDefined(status.networkId)) {
           if (isDefined(txInfo.networkId) && Number(txInfo.networkId) !== Number(status.networkId)) {
@@ -211,6 +258,12 @@ async function useConfluxPrepareTx(txInfo, callRPC) {
       throw new Error('Invalid chainId');
     }
     const estimateInput = { ...txInfo };
+    if (!txInfo.gas) {
+      delete estimateInput.gas;
+    }
+    if (!isDefined(txInfo.storageLimit)) {
+      delete estimateInput.storageLimit;
+    }
     if (Array.isArray(estimateInput.accessList)) {
       estimateInput.accessList = estimateInput.accessList.map(entry => (
         Array.isArray(entry) ? { address: entry[0], storageKeys: entry[1] } : entry
