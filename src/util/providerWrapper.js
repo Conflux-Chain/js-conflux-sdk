@@ -59,16 +59,7 @@ async function useEthereumPrepareTx(txInfo, callRPC) {
   if (!txInfo.chainId) {
     txInfo.chainId = await callRPC({ method: 'eth_chainId' });
   }
-  if (isEip1559Tx(txInfo)) {
-    txInfo.type = TRANSACTION_TYPE_EIP1559;
-    await populateEip1559Fees(txInfo, {
-      getMaxPriorityFeePerGas: () => callRPC({ method: 'eth_maxPriorityFeePerGas', params: [] }),
-      getBaseFeePerGas: async () => {
-        const block = await callRPC({ method: 'eth_getBlockByNumber', params: ['latest', false] });
-        return block && block.baseFeePerGas;
-      },
-    });
-  } else if (!txInfo.gasPrice) {
+  if (!txInfo.gasPrice) {
     txInfo.gasPrice = MIN_GAS_PRICE;
   }
   if (!txInfo.nonce) {
@@ -91,6 +82,12 @@ function wrapEthereum(provider) {
       return originRequest(payload);
     }
     const txInfo = params[0];
+    normalizeNullFees(txInfo);
+    normalizeTxType(txInfo);
+    validateFeeFields(txInfo);
+    if (isEip1559Tx(txInfo)) {
+      return originRequest(payload);
+    }
     if (!txInfo.gas || !txInfo.storageLimit) {
       throw new Error("'gas' and 'storageLimit' field is needed");
     }

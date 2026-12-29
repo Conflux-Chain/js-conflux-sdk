@@ -1,7 +1,7 @@
 const CONST = require('./CONST');
 const { assert } = require('./util');
 const format = require('./util/format');
-const { assertTxAddressNetwork, assertTxChainId } = require('./util/address');
+const { assertTxChainId, normalizeChainId } = require('./util/address');
 const cfxFormat = require('./rpc/types/formatter');
 const providerFactory = require('./provider');
 const Wallet = require('./wallet');
@@ -103,8 +103,9 @@ class Conflux {
       this.wallet.setNetworkId(networkId);
     }
     if (chainId !== undefined && chainId !== null) {
-      this._configuredChainId = chainId;
-      this.chainId = chainId;
+      const normalizedChainId = normalizeChainId(chainId);
+      this._configuredChainId = normalizedChainId;
+      this.chainId = normalizedChainId;
     }
 
     this.useHexAddressInParameter = useHexAddressInParameter;
@@ -280,9 +281,12 @@ class Conflux {
     if (this._configuredChainId !== undefined && chainId !== undefined && chainId !== null) {
       assertTxChainId({ chainId }, this._configuredChainId);
     }
+    const networkChanged = this.networkId !== undefined && this.networkId !== networkId;
     this.networkId = networkId;
     if (chainId !== undefined && chainId !== null) {
-      this.chainId = chainId;
+      this.chainId = normalizeChainId(chainId);
+    } else if (networkChanged) {
+      this.chainId = this._configuredChainId;
     }
     this.wallet.setNetworkId(this.networkId);
   }
@@ -918,25 +922,9 @@ class Conflux {
    }
    */
   async sendTransaction(options, password) {
-    assertTxAddressNetwork(options, this.networkId);
-    const expectedChainId = this._expectedChainId();
-    assertTxChainId(options, expectedChainId);
-
-    if (this.wallet.has(`${options.from}`)) {
-      const rawTx = await this.cfx.populateAndSignTransaction(options);
-      return this.sendRawTransaction(rawTx);
-    }
-
-    const txToSend = (options.chainId === undefined || options.chainId === null)
-      && expectedChainId !== undefined && expectedChainId !== null
-      ? { ...options, chainId: expectedChainId }
-      : options;
-    const params = [this._formatCallTx(txToSend)];
-    if (password) params.push(password);
-    return this.request({
-      method: 'cfx_sendTransaction',
-      params,
-    });
+    return password
+      ? this.cfx.sendTransaction(options, password)
+      : this.cfx.sendTransaction(options);
   }
 
   // ------------------------------ contract ----------------------------------

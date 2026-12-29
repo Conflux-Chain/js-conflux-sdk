@@ -3,7 +3,7 @@ const Transaction = require('../Transaction');
 const CONST = require('../CONST');
 const format = require('../util/format');
 const { AccessListEntry } = require('../primitives/AccessList');
-const { assertTxAddressNetwork, assertTxChainId } = require('../util/address');
+const { assertTxAddressNetwork, assertTxChainId, normalizeChainId } = require('../util/address');
 const {
   isDefined,
   normalizeTxType,
@@ -78,6 +78,9 @@ class BatchRequester {
       }
       if (Buffer.isBuffer(txOption.to) || txOption.to instanceof Uint8Array) {
         cloned.to = format.hex(txOption.to);
+      }
+      if (Buffer.isBuffer(txOption.chainId) || txOption.chainId instanceof Uint8Array) {
+        cloned.chainId = normalizeChainId(txOption.chainId);
       }
       if (Array.isArray(txOption.accessList)) {
         cloned.accessList = txOption.accessList.map(entry => {

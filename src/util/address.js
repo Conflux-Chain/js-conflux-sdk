@@ -178,29 +178,31 @@ function assertTxAddressNetwork(tx, networkId) {
 }
 
 function normalizeChainId(value) {
+  let id;
   if (typeof value === 'bigint') {
     if (value < BigInt(0)) {
       throw new Error(`Invalid chainId: ${value}`);
     }
-    return value;
-  }
-  if (typeof value === 'number') {
+    id = value;
+  } else if (typeof value === 'number') {
     if (!Number.isInteger(value) || value < 0) {
       throw new Error(`Invalid chainId: ${value}`);
     }
-    return BigInt(value);
-  }
-  if (Buffer.isBuffer(value) || value instanceof Uint8Array) {
+    id = BigInt(value);
+  } else if (Buffer.isBuffer(value) || value instanceof Uint8Array) {
     const hex = Buffer.from(value).toString('hex');
-    return hex.length === 0 ? BigInt(0) : BigInt(`0x${hex}`);
-  }
-  if (typeof value === 'string') {
+    id = hex.length === 0 ? BigInt(0) : BigInt(`0x${hex}`);
+  } else if (typeof value === 'string') {
     const trimmed = value.trim();
     if (/^(0x[0-9a-fA-F]+|\d+)$/.test(trimmed)) {
-      return BigInt(trimmed);
+      id = BigInt(trimmed);
+    } else {
+      throw new Error(`Invalid chainId: ${value}`);
     }
+  } else {
+    throw new Error(`Invalid chainId: ${value}`);
   }
-  throw new Error(`Invalid chainId: ${value}`);
+  return id <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(id) : id;
 }
 
 function assertTxChainId(tx, expectedChainId) {
@@ -219,9 +221,28 @@ function assertTxChainId(tx, expectedChainId) {
   }
 }
 
+function prepareTxChainId(tx, expectedChainId) {
+  assertTxChainId(tx, expectedChainId);
+  if (!tx || typeof tx !== 'object') {
+    return tx;
+  }
+  if (tx.chainId === undefined || tx.chainId === null) {
+    if (expectedChainId !== undefined && expectedChainId !== null) {
+      return { ...tx, chainId: normalizeChainId(expectedChainId) };
+    }
+    return tx;
+  }
+  if (Buffer.isBuffer(tx.chainId) || tx.chainId instanceof Uint8Array) {
+    return { ...tx, chainId: normalizeChainId(tx.chainId) };
+  }
+  return tx;
+}
+
 module.exports = {
   assertTxAddressNetwork,
   assertTxChainId,
+  normalizeChainId,
+  prepareTxChainId,
   encodeCfxAddress: encode,
   decodeCfxAddress: decode,
   ethChecksumAddress,

@@ -495,9 +495,12 @@ class CFX extends RPCMethodFactory {
     if (!isDefined(options.chainId)) {
       const status = await this.getStatus();
       if (status && status.chainId !== undefined && status.chainId !== null) {
-        this.conflux.chainId = status.chainId;
+        this.conflux.chainId = addressUtil.normalizeChainId(status.chainId);
       }
       options.chainId = status.chainId;
+    }
+    if (isDefined(options.chainId)) {
+      options.chainId = addressUtil.normalizeChainId(options.chainId);
     }
 
     if (options.epochHeight === undefined) {
@@ -612,18 +615,13 @@ class CFX extends RPCMethodFactory {
    */
   async sendTransaction(options, ...extra) {
     addressUtil.assertTxAddressNetwork(options, this.conflux.networkId);
-    const expectedChainId = this.conflux._expectedChainId();
-    addressUtil.assertTxChainId(options, expectedChainId);
+    const txToSend = addressUtil.prepareTxChainId(options, this.conflux._expectedChainId());
 
     if (this.conflux.wallet.has(`${options.from}`)) {
       const rawTx = await this.populateAndSignTransaction(options);
       return this.sendRawTransaction(rawTx);
     }
 
-    const txToSend = (options.chainId === undefined || options.chainId === null)
-      && expectedChainId !== undefined && expectedChainId !== null
-      ? { ...options, chainId: expectedChainId }
-      : options;
     return this.conflux.request({
       method: 'cfx_sendTransaction',
       params: [
