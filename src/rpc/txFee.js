@@ -1,5 +1,6 @@
 const CONST = require('../CONST');
 const format = require('../util/format');
+const JSBI = require('../util/jsbi');
 
 // Double the base fee to allow for base fee increases before transaction inclusion.
 const BASE_FEE_MULTIPLIER = BigInt(2);
@@ -30,7 +31,7 @@ function validateFeeFields(tx) {
   if (isDefined(tx.type) && format.uInt(tx.type) === CONST.TRANSACTION_TYPE_EIP1559 && hasGasPrice) {
     throw new Error('`gasPrice` should not be set for EIP-1559 transaction');
   }
-  if (hasMaxFee && hasMaxPriority && format.bigUInt(tx.maxFeePerGas) < format.bigUInt(tx.maxPriorityFeePerGas)) {
+  if (hasMaxFee && hasMaxPriority && JSBI.lessThan(format.bigUInt(tx.maxFeePerGas), format.bigUInt(tx.maxPriorityFeePerGas))) {
     throw new Error('`maxFeePerGas` should not be less than `maxPriorityFeePerGas`');
   }
   return {
@@ -65,7 +66,7 @@ async function populateEip1559Fees(tx, { getMaxPriorityFeePerGas, getBaseFeePerG
     maxFeePerGas = maxPriorityFeePerGas + normalizedBaseFee * BASE_FEE_MULTIPLIER;
   }
 
-  if (maxFeePerGas < maxPriorityFeePerGas) {
+  if (JSBI.lessThan(maxFeePerGas, maxPriorityFeePerGas)) {
     throw new Error('`maxFeePerGas` should not be less than `maxPriorityFeePerGas`');
   }
 

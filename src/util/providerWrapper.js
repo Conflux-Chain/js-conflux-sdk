@@ -8,6 +8,7 @@ const {
 } = require('../rpc/txFee');
 const sign = require('./sign');
 const format = require('./format');
+const { hasNetworkPrefix } = require('./address');
 
 function parseSignature(sig) {
   return {
@@ -85,6 +86,20 @@ async function useEthereumPrepareTx(txInfo, callRPC) {
   }
 }
 
+function hasConfluxPrefix(txInfo) {
+  const addresses = [txInfo.from, txInfo.to];
+  if (Array.isArray(txInfo.accessList)) {
+    txInfo.accessList.forEach(entry => {
+      if (Array.isArray(entry)) {
+        addresses.push(entry[0]);
+      } else if (entry && typeof entry === 'object') {
+        addresses.push(entry.address);
+      }
+    });
+  }
+  return addresses.some(addr => typeof addr === 'string' && hasNetworkPrefix(addr));
+}
+
 function wrapEthereum(provider) {
   if (typeof ethereum === 'undefined') {
     throw new Error('MetaMask is not installed!');
@@ -97,7 +112,9 @@ function wrapEthereum(provider) {
       return originRequest(payload);
     }
     const txInfo = params[0];
-    const hasConfluxFields = isDefined(txInfo.storageLimit) || isDefined(txInfo.epochHeight);
+    const hasConfluxFields = isDefined(txInfo.storageLimit)
+      || isDefined(txInfo.epochHeight)
+      || hasConfluxPrefix(txInfo);
     const rawType = isDefined(txInfo.type) ? format.uInt(txInfo.type) : undefined;
     const isDynamicOrTypedEth = (rawType !== undefined && rawType >= TRANSACTION_TYPE_EIP1559)
       || isDefined(txInfo.maxFeePerGas)
@@ -105,12 +122,13 @@ function wrapEthereum(provider) {
     if (!hasConfluxFields && isDynamicOrTypedEth) {
       return originRequest(payload);
     }
-    prepareAndValidateFees(txInfo);
-    if (!txInfo.gas || !txInfo.storageLimit) {
+    const preparedTx = { ...txInfo };
+    prepareAndValidateFees(preparedTx);
+    if (!preparedTx.gas || !preparedTx.storageLimit) {
       throw new Error("'gas' and 'storageLimit' field is needed");
     }
-    await useEthereumPrepareTx(txInfo, originRequest);
-    const rawTx = await signWithMetaMask(txInfo);
+    await useEthereumPrepareTx(preparedTx, originRequest);
+    const rawTx = await signWithMetaMask(preparedTx);
     return originRequest({
       method: 'eth_sendRawTransaction',
       params: [rawTx],
@@ -172,7 +190,7 @@ function wrapConflux(provider) {
     if (method !== 'cfx_sendTransaction') {
       return originRequest(method, ...params);
     }
-    let txInfo = params[0];
+    let txInfo = { ...params[0] };
     txInfo = await useConfluxPrepareTx(txInfo, originRequest);
     const rawTx = await signWithMetaMask(txInfo);
     return originRequest('cfx_sendRawTransaction', rawTx);

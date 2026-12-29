@@ -491,6 +491,17 @@ class CFX extends RPCMethodFactory {
     }
 
     normalizeTxType(options);
+    if (
+      options.type === CONST.TRANSACTION_TYPE_EIP1559
+      && isDefined(options.gasPrice)
+      && !isDefined(options.maxFeePerGas)
+      && !isDefined(options.maxPriorityFeePerGas)
+    ) {
+      const fee = format.bigUInt(options.gasPrice);
+      options.maxFeePerGas = fee;
+      options.maxPriorityFeePerGas = fee;
+      delete options.gasPrice;
+    }
     const { hasMaxFee, hasMaxPriority } = validateFeeFields(options);
 
     // auto detect transaction type
@@ -600,13 +611,17 @@ class CFX extends RPCMethodFactory {
    */
   async sendTransaction(options, ...extra) {
     addressUtil.assertTxAddressNetwork(options, this.conflux.networkId);
-    const txToSend = addressUtil.prepareTxChainId(options, this.conflux._expectedChainId());
 
     if (this.conflux.wallet.has(`${options.from}`)) {
       const rawTx = await this.populateAndSignTransaction(options);
       return this.sendRawTransaction(rawTx);
     }
 
+    const expectedChainId = isDefined(this.conflux._expectedChainId()) || isDefined(this.conflux.networkId)
+      ? await this.conflux._resolveExpectedChainId()
+      : undefined;
+    addressUtil.assertTxChainId(options, expectedChainId);
+    const txToSend = addressUtil.prepareTxChainId(options, this.conflux._expectedChainId());
     validateFeeFields(txToSend);
 
     return this.conflux.request({

@@ -280,9 +280,9 @@ class Conflux {
   /**
    * @private
    */
-  _setDiscoveredChainId(chainId) {
+  _setDiscoveredChainId(chainId, provider = this.provider) {
     this.chainId = normalizeChainId(chainId);
-    this._discoveredChainIdProvider = this.provider;
+    this._discoveredChainIdProvider = provider;
   }
 
   /**
@@ -296,11 +296,15 @@ class Conflux {
     if (this.networkId === CONST.MAINNET_ID || this.networkId === CONST.TESTNET_ID) {
       return this.networkId;
     }
+    const { provider } = this;
     const status = await this.getStatus();
+    if (this.provider !== provider) {
+      throw new Error('Provider changed during chainId discovery');
+    }
     if (!status || status.chainId === undefined || status.chainId === null) {
       throw new Error('Unable to determine chainId from node status');
     }
-    this._setDiscoveredChainId(status.chainId);
+    this._setDiscoveredChainId(status.chainId, provider);
     return this.chainId;
   }
 
@@ -308,14 +312,18 @@ class Conflux {
    * Update conflux networkId from RPC
    */
   async updateNetworkId() {
+    const { provider } = this;
     const { networkId, chainId } = await this.getStatus();
+    if (this.provider !== provider) {
+      throw new Error('Provider changed during updateNetworkId');
+    }
     if (this._configuredChainId !== undefined && chainId !== undefined && chainId !== null) {
       assertTxChainId({ chainId }, this._configuredChainId);
     }
     const networkChanged = this.networkId !== undefined && this.networkId !== networkId;
     this.networkId = networkId;
     if (chainId !== undefined && chainId !== null) {
-      this._setDiscoveredChainId(chainId);
+      this._setDiscoveredChainId(chainId, provider);
     } else if (networkChanged) {
       this.chainId = this._configuredChainId;
       this._discoveredChainIdProvider = undefined;

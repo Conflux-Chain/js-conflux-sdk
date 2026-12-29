@@ -1,7 +1,7 @@
 const Big = require('big.js');
 const CONST = require('../CONST');
 const format = require('../util/format');
-const { isDefined, populateEip1559Fees } = require('./txFee');
+const { isDefined, validateFeeFields, populateEip1559Fees } = require('./txFee');
 
 class AdvancedRPCUtilities {
   constructor(conflux) {
@@ -62,6 +62,9 @@ class AdvancedRPCUtilities {
    * - `Boolean` willPayTxFee: false if the transaction is eligible for gas sponsorship, true otherwise
    */
   async estimateGasAndCollateralAdvance(options, epochNumber) {
+    if (options && typeof options === 'object') {
+      validateFeeFields(options);
+    }
     const estimateResult = await this.conflux.cfx.estimateGasAndCollateral(options, epochNumber);
     if (!options.from) {
       throw new Error('Can not check balance without `from`');
@@ -120,7 +123,7 @@ class AdvancedRPCUtilities {
     const txValue = format.bigInt(options.value || BigInt(0));
     const gasFee = gasPrice * estimateResult.gasLimit;
     const storageFee = estimateResult.storageCollateralized * (BigInt(1e18) / BigInt(1024));
-    const balance = await this.conflux.cfx.getBalance(options.from);
+    const balance = await this.conflux.cfx.getBalance(options.from, epochNumber);
     estimateResult.balance = balance;
     if (!options.to) {
       estimateResult.willPayCollateral = true;
