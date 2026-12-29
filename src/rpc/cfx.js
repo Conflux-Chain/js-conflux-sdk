@@ -11,6 +11,7 @@ const RPCTypes = require('./types/index');
 const {
   isDefined,
   normalizeTxType,
+  normalizeEip1559GasPrice,
   validateFeeFields,
   populateEip1559Fees,
 } = require('./txFee');
@@ -491,17 +492,7 @@ class CFX extends RPCMethodFactory {
     }
 
     normalizeTxType(options);
-    if (
-      options.type === CONST.TRANSACTION_TYPE_EIP1559
-      && isDefined(options.gasPrice)
-      && !isDefined(options.maxFeePerGas)
-      && !isDefined(options.maxPriorityFeePerGas)
-    ) {
-      const fee = format.bigUInt(options.gasPrice);
-      options.maxFeePerGas = fee;
-      options.maxPriorityFeePerGas = fee;
-      delete options.gasPrice;
-    }
+    normalizeEip1559GasPrice(options);
     const { hasMaxFee, hasMaxPriority } = validateFeeFields(options);
 
     // auto detect transaction type
@@ -530,12 +521,8 @@ class CFX extends RPCMethodFactory {
     }
 
     if (options.type === CONST.TRANSACTION_TYPE_EIP1559) {
-      if (isDefined(options.gasPrice)) {
-        const fee = format.bigUInt(options.gasPrice);
-        options.maxFeePerGas = fee;
-        options.maxPriorityFeePerGas = fee;
-        delete options.gasPrice;
-      } else if (options.gasPrice === null) {
+      normalizeEip1559GasPrice(options);
+      if (options.gasPrice === null) {
         delete options.gasPrice;
       }
     }
@@ -617,11 +604,14 @@ class CFX extends RPCMethodFactory {
       return this.sendRawTransaction(rawTx);
     }
 
+    // Clients without configured networkId/chainId pass through without extra getStatus RPC
+    // (required by test/txAddressNetwork.test.js: "clients without networkId are not checked").
     const expectedChainId = isDefined(this.conflux._expectedChainId()) || isDefined(this.conflux.networkId)
       ? await this.conflux._resolveExpectedChainId()
       : undefined;
-    addressUtil.assertTxChainId(options, expectedChainId);
-    const txToSend = addressUtil.prepareTxChainId(options, this.conflux._expectedChainId());
+    const preparedTx = addressUtil.prepareTxChainId(options, expectedChainId);
+    const txToSend = preparedTx === options ? { ...options } : preparedTx;
+    normalizeEip1559GasPrice(txToSend);
     validateFeeFields(txToSend);
 
     return this.conflux.request({

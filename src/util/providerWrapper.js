@@ -89,15 +89,26 @@ async function useEthereumPrepareTx(txInfo, callRPC) {
 function hasConfluxPrefix(txInfo) {
   const addresses = [txInfo.from, txInfo.to];
   if (Array.isArray(txInfo.accessList)) {
-    txInfo.accessList.forEach(entry => {
+    for (const entry of txInfo.accessList) {
       if (Array.isArray(entry)) {
         addresses.push(entry[0]);
       } else if (entry && typeof entry === 'object') {
+        if (isDefined(entry.networkId)) {
+          return true;
+        }
         addresses.push(entry.address);
       }
-    });
+    }
   }
   return addresses.some(addr => typeof addr === 'string' && hasNetworkPrefix(addr));
+}
+
+function cloneTxForSigning(txInfo) {
+  const copy = { ...txInfo };
+  if (Array.isArray(txInfo.accessList)) {
+    copy.accessList = txInfo.accessList.slice();
+  }
+  return copy;
 }
 
 function wrapEthereum(provider) {
@@ -122,9 +133,9 @@ function wrapEthereum(provider) {
     if (!hasConfluxFields && isDynamicOrTypedEth) {
       return originRequest(payload);
     }
-    const preparedTx = { ...txInfo };
+    const preparedTx = cloneTxForSigning(txInfo);
     prepareAndValidateFees(preparedTx);
-    if (!preparedTx.gas || !preparedTx.storageLimit) {
+    if (!preparedTx.gas || !isDefined(preparedTx.storageLimit)) {
       throw new Error("'gas' and 'storageLimit' field is needed");
     }
     await useEthereumPrepareTx(preparedTx, originRequest);
@@ -190,7 +201,7 @@ function wrapConflux(provider) {
     if (method !== 'cfx_sendTransaction') {
       return originRequest(method, ...params);
     }
-    let txInfo = { ...params[0] };
+    let txInfo = cloneTxForSigning(params[0]);
     txInfo = await useConfluxPrepareTx(txInfo, originRequest);
     const rawTx = await signWithMetaMask(txInfo);
     return originRequest('cfx_sendRawTransaction', rawTx);

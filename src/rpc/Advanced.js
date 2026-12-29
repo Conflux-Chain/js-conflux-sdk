@@ -1,7 +1,12 @@
 const Big = require('big.js');
 const CONST = require('../CONST');
 const format = require('../util/format');
-const { isDefined, validateFeeFields, populateEip1559Fees } = require('./txFee');
+const {
+  isDefined,
+  normalizeEip1559GasPrice,
+  validateFeeFields,
+  populateEip1559Fees,
+} = require('./txFee');
 
 class AdvancedRPCUtilities {
   constructor(conflux) {
@@ -62,20 +67,21 @@ class AdvancedRPCUtilities {
    * - `Boolean` willPayTxFee: false if the transaction is eligible for gas sponsorship, true otherwise
    */
   async estimateGasAndCollateralAdvance(options, epochNumber) {
+    let txOptions = options;
     if (options && typeof options === 'object') {
-      validateFeeFields(options);
+      txOptions = { ...options };
+      normalizeEip1559GasPrice(txOptions);
+      validateFeeFields(txOptions);
     }
-    const estimateResult = await this.conflux.cfx.estimateGasAndCollateral(options, epochNumber);
-    if (!options.from) {
+    const estimateResult = await this.conflux.cfx.estimateGasAndCollateral(txOptions, epochNumber);
+    if (!txOptions.from) {
       throw new Error('Can not check balance without `from`');
     }
-    options = this.conflux._formatCallTx(options);
+    options = this.conflux._formatCallTx(txOptions);
     let rawGasPrice;
     const normalizedType = isDefined(options.type) ? format.uInt(options.type) : undefined;
     const getBaseFeePerGas = async () => {
-      let targetEpoch = 'latest_state';
-      if (isDefined(options.epochHeight)) targetEpoch = options.epochHeight;
-      if (isDefined(epochNumber)) targetEpoch = epochNumber;
+      const targetEpoch = isDefined(epochNumber) ? epochNumber : 'latest_state';
       const block = await this.conflux.cfx.getBlockByEpochNumber(targetEpoch, false);
       if (!block) {
         throw new Error(`Block not found for epoch ${targetEpoch}`);

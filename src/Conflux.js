@@ -99,6 +99,7 @@ class Conflux {
     this.sendTransaction = this._decoratePendingTransaction(this.sendTransaction);
 
     if (networkId) {
+      this._configuredNetworkId = networkId;
       this.networkId = networkId;
       this.wallet.setNetworkId(networkId);
     }
@@ -293,8 +294,8 @@ class Conflux {
     if (existing !== undefined) {
       return existing;
     }
-    if (this.networkId === CONST.MAINNET_ID || this.networkId === CONST.TESTNET_ID) {
-      return this.networkId;
+    if (this._configuredNetworkId === CONST.MAINNET_ID || this._configuredNetworkId === CONST.TESTNET_ID) {
+      return this._configuredNetworkId;
     }
     const { provider } = this;
     const status = await this.getStatus();

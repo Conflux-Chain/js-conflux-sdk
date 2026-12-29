@@ -18,6 +18,21 @@ function normalizeTxType(tx) {
   return tx.type;
 }
 
+function normalizeEip1559GasPrice(tx) {
+  if (
+    isDefined(tx.type)
+    && format.uInt(tx.type) === CONST.TRANSACTION_TYPE_EIP1559
+    && isDefined(tx.gasPrice)
+    && !isDefined(tx.maxFeePerGas)
+    && !isDefined(tx.maxPriorityFeePerGas)
+  ) {
+    const fee = format.bigUInt(tx.gasPrice);
+    tx.maxFeePerGas = fee;
+    tx.maxPriorityFeePerGas = fee;
+    delete tx.gasPrice;
+  }
+}
+
 function validateFeeFields(tx) {
   const hasGasPrice = isDefined(tx.gasPrice);
   const hasMaxFee = isDefined(tx.maxFeePerGas);
@@ -77,6 +92,7 @@ async function populateEip1559Fees(tx, { getMaxPriorityFeePerGas, getBaseFeePerG
 module.exports = {
   isDefined,
   normalizeTxType,
+  normalizeEip1559GasPrice,
   validateFeeFields,
   populateEip1559Fees,
 };
