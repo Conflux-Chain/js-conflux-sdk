@@ -52,10 +52,13 @@ function isEip1559Tx(txInfo) {
   );
 }
 
-async function useEthereumPrepareTx(txInfo, callRPC) {
+function prepareAndValidateFees(txInfo) {
   normalizeNullFees(txInfo);
   normalizeTxType(txInfo);
   validateFeeFields(txInfo);
+}
+
+async function useEthereumPrepareTx(txInfo, callRPC) {
   if (!txInfo.chainId) {
     txInfo.chainId = await callRPC({ method: 'eth_chainId' });
   }
@@ -82,12 +85,12 @@ function wrapEthereum(provider) {
       return originRequest(payload);
     }
     const txInfo = params[0];
-    normalizeNullFees(txInfo);
-    normalizeTxType(txInfo);
-    validateFeeFields(txInfo);
-    if (isEip1559Tx(txInfo)) {
+    const routingTx = { ...txInfo };
+    prepareAndValidateFees(routingTx);
+    if (isEip1559Tx(routingTx)) {
       return originRequest(payload);
     }
+    prepareAndValidateFees(txInfo);
     if (!txInfo.gas || !txInfo.storageLimit) {
       throw new Error("'gas' and 'storageLimit' field is needed");
     }
@@ -103,9 +106,7 @@ function wrapEthereum(provider) {
 }
 
 async function useConfluxPrepareTx(txInfo, callRPC) {
-  normalizeNullFees(txInfo);
-  normalizeTxType(txInfo);
-  validateFeeFields(txInfo);
+  prepareAndValidateFees(txInfo);
   if (!txInfo.chainId) {
     const { chainId } = await callRPC('cfx_getStatus');
     txInfo.chainId = chainId;
@@ -124,15 +125,16 @@ async function useConfluxPrepareTx(txInfo, callRPC) {
       txInfo.storageLimit = storageCollateralized;
     }
   }
-  normalizeNullFees(txInfo);
-  normalizeTxType(txInfo);
-  validateFeeFields(txInfo);
+  if (!txInfo.epochHeight) {
+    txInfo.epochHeight = await callRPC('cfx_epochNumber');
+  }
+  prepareAndValidateFees(txInfo);
   if (isEip1559Tx(txInfo)) {
     txInfo.type = TRANSACTION_TYPE_EIP1559;
     await populateEip1559Fees(txInfo, {
       getMaxPriorityFeePerGas: () => callRPC('cfx_maxPriorityFeePerGas'),
       getBaseFeePerGas: async () => {
-        const block = await callRPC('cfx_getBlockByEpochNumber', 'latest_state', false);
+        const block = await callRPC('cfx_getBlockByEpochNumber', format.epochNumber(txInfo.epochHeight), false);
         return block && block.baseFeePerGas;
       },
     });
@@ -141,9 +143,6 @@ async function useConfluxPrepareTx(txInfo, callRPC) {
   }
   if (!txInfo.nonce) {
     txInfo.nonce = await callRPC('cfx_getNextNonce', txInfo.from);
-  }
-  if (!txInfo.epochHeight) {
-    txInfo.epochHeight = await callRPC('cfx_epochNumber');
   }
   return txInfo;
 }

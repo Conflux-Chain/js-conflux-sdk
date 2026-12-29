@@ -535,6 +535,17 @@ class CFX extends RPCMethodFactory {
       }
     }
 
+    if (options.type === CONST.TRANSACTION_TYPE_EIP1559) {
+      if (isDefined(options.gasPrice)) {
+        const fee = format.bigUInt(options.gasPrice);
+        options.maxFeePerGas = fee;
+        options.maxPriorityFeePerGas = fee;
+        delete options.gasPrice;
+      } else if (options.gasPrice === null) {
+        delete options.gasPrice;
+      }
+    }
+
     if (options.gas === undefined || options.storageLimit === undefined) {
       let gas;
       let storageLimit;
@@ -573,15 +584,6 @@ class CFX extends RPCMethodFactory {
     }
     // auto fill maxPriorityFeePerGas and maxFeePerGas
     if (options.type === CONST.TRANSACTION_TYPE_EIP1559) {
-      if (isDefined(options.gasPrice)) {
-        const fee = format.bigUInt(options.gasPrice);
-        options.maxFeePerGas = fee;
-        options.maxPriorityFeePerGas = fee;
-        delete options.gasPrice;
-      } else if (options.gasPrice === null) {
-        delete options.gasPrice;
-      }
-
       await populateEip1559Fees(options, {
         getMaxPriorityFeePerGas: () => this.maxPriorityFeePerGas(),
         getBaseFeePerGas,
@@ -621,6 +623,8 @@ class CFX extends RPCMethodFactory {
       const rawTx = await this.populateAndSignTransaction(options);
       return this.sendRawTransaction(rawTx);
     }
+
+    validateFeeFields(txToSend);
 
     return this.conflux.request({
       method: 'cfx_sendTransaction',

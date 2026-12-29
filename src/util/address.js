@@ -185,7 +185,7 @@ function normalizeChainId(value) {
     }
     id = value;
   } else if (typeof value === 'number') {
-    if (!Number.isInteger(value) || value < 0) {
+    if (!Number.isSafeInteger(value) || value < 0) {
       throw new Error(`Invalid chainId: ${value}`);
     }
     id = BigInt(value);

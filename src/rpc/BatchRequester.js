@@ -273,7 +273,7 @@ class BatchRequester {
           if (!hasMaxPriority) {
             needsMaxPriorityFee = true;
           }
-        } else if (!hasGasPrice && this.conflux.defaultGasPrice === undefined) {
+        } else if (!hasGasPrice && !isDefined(this.conflux.defaultGasPrice)) {
           needsGasPrice = true;
         }
 
@@ -361,7 +361,7 @@ class BatchRequester {
           delete draft.maxPriorityFeePerGas;
         }
         if (!isDefined(draft.gasPrice)) {
-          if (this.conflux.defaultGasPrice !== undefined) {
+          if (isDefined(this.conflux.defaultGasPrice)) {
             draft.gasPrice = this.conflux.defaultGasPrice;
           } else {
             // eslint-disable-next-line no-await-in-loop
