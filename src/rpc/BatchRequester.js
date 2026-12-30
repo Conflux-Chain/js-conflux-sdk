@@ -15,6 +15,7 @@ const {
 const SEND_TX_METHOD = 'cfx_sendTransaction';
 const SEND_RAW_TX_METHOD = 'cfx_sendRawTransaction';
 const BASE_FEE_FETCH_CONCURRENCY = 8;
+const ZERO = JSBI.BigInt(0);
 const ONE = JSBI.BigInt(1);
 
 function cloneRpcParam(value) {
@@ -478,7 +479,8 @@ class BatchRequester {
             draft.gasPrice = defaultGasPrice;
           } else {
             // eslint-disable-next-line no-await-in-loop
-            draft.gasPrice = await getGasPrice();
+            const rpcGasPrice = await getGasPrice();
+            draft.gasPrice = JSBI.equal(format.bigUInt(rpcGasPrice), ZERO) ? CONST.MIN_GAS_PRICE : rpcGasPrice;
           }
         }
       }

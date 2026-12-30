@@ -289,11 +289,12 @@ class Conflux {
     if (
       this.chainId !== undefined
       && this.chainId !== null
+      && this.chainId === this._discoveredChainId
       && this._discoveredChainIdGen === this._networkRefreshGen
       && this._discoveredChainIdProvider === this.provider
       && this._discoveredChainIdUrl === (this.provider && this.provider.url)
     ) {
-      return this.chainId;
+      return this._discoveredChainId;
     }
     return undefined;
   }
@@ -314,7 +315,9 @@ class Conflux {
    * @private
    */
   _setDiscoveredChainId(chainId, provider = this.provider, url = provider && provider.url, gen = this._networkRefreshGen) {
-    this.chainId = normalizeChainId(chainId);
+    const normalized = normalizeChainId(chainId);
+    this.chainId = normalized;
+    this._discoveredChainId = normalized;
     this._discoveredChainIdProvider = provider;
     this._discoveredChainIdUrl = url;
     this._discoveredChainIdGen = gen;

@@ -94,8 +94,14 @@ function cloneTxOption(txOption) {
     cloned.chainId = normalizeChainId(cloned.chainId);
   }
   const accessList = cloned.accessList;
+  let rawAccessListEntries = null;
   if (Array.isArray(accessList)) {
-    cloned.accessList = accessList.map(entry => {
+    rawAccessListEntries = accessList;
+  } else if (accessList && Array.isArray(accessList.entries)) {
+    rawAccessListEntries = accessList.entries;
+  }
+  if (rawAccessListEntries) {
+    cloned.accessList = rawAccessListEntries.map(entry => {
       if (entry instanceof AccessListEntry) {
         return new AccessListEntry(entry.address, cloneStorageKeys(entry.storageKeys), entry.networkId);
       }

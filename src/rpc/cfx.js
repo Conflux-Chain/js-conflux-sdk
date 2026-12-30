@@ -627,7 +627,12 @@ class CFX extends RPCMethodFactory {
   async populateAndSignTransaction(options) {
     const ctx = this.conflux._captureNetworkContext();
     const tx = cloneTxOption(options);
-    return this._populateAndSignTransaction(tx, ctx);
+    const from = tx && tx.from;
+    const shouldLocalSign = Boolean(from && this.conflux.wallet.has(`${from}`));
+    const signingDecision = shouldLocalSign
+      ? { from, shouldLocalSign: true, expectedAccount: this.conflux.wallet.get(`${from}`) }
+      : null;
+    return this._populateAndSignTransaction(tx, ctx, signingDecision);
   }
 
   async _populateAndSignTransaction(tx, ctx, signingDecision = null) {
