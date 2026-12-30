@@ -2,9 +2,11 @@ const RPCError = require('../provider/RPCError');
 const Transaction = require('../Transaction');
 const CONST = require('../CONST');
 const format = require('../util/format');
-const { assertTxAddressNetwork } = require('../util/address');
+const JSBI = require('../util/jsbi');
+const { assertTxAddressNetwork, assertTxChainId } = require('../util/address');
 const {
   isDefined,
+  cloneTxOption,
   normalizeTxType,
   validateFeeFields,
   populateEip1559Fees,
@@ -13,6 +15,24 @@ const {
 const SEND_TX_METHOD = 'cfx_sendTransaction';
 const SEND_RAW_TX_METHOD = 'cfx_sendRawTransaction';
 const BASE_FEE_FETCH_CONCURRENCY = 8;
+const ZERO = JSBI.BigInt(0);
+const ONE = JSBI.BigInt(1);
+
+function cloneRpcParam(value) {
+  if (Buffer.isBuffer(value)) {
+    return Buffer.from(value);
+  }
+  if (ArrayBuffer.isView(value)) {
+    return new value.constructor(value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength));
+  }
+  if (Array.isArray(value)) {
+    return value.map(cloneRpcParam);
+  }
+  if (value && typeof value === 'object' && Object.getPrototypeOf(value) === Object.prototype) {
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, cloneRpcParam(v)]));
+  }
+  return value;
+}
 
 class BatchRequester {
   /**
@@ -26,6 +46,8 @@ class BatchRequester {
     this.decoders = [];
     this.accountNextNonces = {};
     this.accountUsedNonces = {};
+    this._executing = false;
+    this._batchGen = 0;
   }
 
   /**
@@ -47,15 +69,19 @@ class BatchRequester {
    * batchRequester.add(conflux.cfx.getBalance.request('cfxtest:aasm4c231py7j34fghntcfkdt2nm9xv1tu6jd3r1s7'));
    */
   add({ request, decoder = any => any }) {
+    if (this._executing) {
+      throw new Error('Cannot add requests to BatchRequester while execute() is in progress');
+    }
     this.requests.push(request);
     this.decoders.push(decoder);
   }
 
   addTransaction(txOption) {
+    const cloned = cloneTxOption(txOption);
     this.add({
       request: {
         method: SEND_TX_METHOD,
-        params: [txOption],
+        params: [cloned],
       },
     });
   }
@@ -64,6 +90,7 @@ class BatchRequester {
    * Clear Batch requester's requests and decoders
    */
   clear() {
+    this._batchGen += 1;
     this.requests = [];
     this.decoders = [];
     this.accountNextNonces = {};
@@ -76,71 +103,171 @@ class BatchRequester {
    * @example await batchRequester.execute();
    */
   async execute() {
-    // prepare transaction nonce and sign it
-    const _requests = [];
-    await this._prepareTxCommonInfo();
-    await this._prepareTxNonce();
-    await this._prepareGasAndStorage();
+    if (this._executing) {
+      throw new Error('BatchRequester.execute() is already in progress');
+    }
+    this._executing = true;
+    try {
+      const startGen = this._batchGen;
+      const decoders = this.decoders.slice();
+      const hasTxRequests = this.requests.some(req => (
+        (req.method === SEND_TX_METHOD || req.method === SEND_RAW_TX_METHOD) && req.params[0]
+      ));
+      const ctx = hasTxRequests ? this.conflux._captureNetworkContext() : null;
+      const workingRequests = this.requests.map(req => {
+        if (req.method === SEND_TX_METHOD && req.params[0]) {
+          return { ...req, params: [cloneTxOption(req.params[0]), ...req.params.slice(1)] };
+        }
+        if (req.method === SEND_RAW_TX_METHOD && req.params[0]) {
+          return { ...req, params: [format.hex(req.params[0]), ...req.params.slice(1)] };
+        }
+        return { ...req, params: Array.isArray(req.params) ? req.params.map(cloneRpcParam) : cloneRpcParam(req.params) };
+      });
+      const signingDecisions = new Map();
+      for (const req of workingRequests) {
+        if (req.method === SEND_TX_METHOD && req.params[0]) {
+          const from = req.params[0].from;
+          const shouldLocalSign = Boolean(from && this.conflux.wallet.has(from));
+          const expectedAccount = shouldLocalSign ? this.conflux.wallet.get(`${from}`) : null;
+          signingDecisions.set(req, { from, shouldLocalSign, expectedAccount });
+        }
+      }
+      const assertBatchState = () => {
+        if (this._batchGen !== startGen) {
+          throw new Error('BatchRequester was cleared during execute()');
+        }
+        if (ctx) {
+          this.conflux._assertNetworkContext(ctx, 'batch execute');
+        }
+      };
+      const assertSingleSigningDecision = decision => {
+        const { from, shouldLocalSign, expectedAccount } = decision;
+        if (shouldLocalSign) {
+          if (!from || !this.conflux.wallet.has(from)) {
+            throw new Error(`Account ${from} was removed from wallet during batch execute`);
+          }
+          const currentAccount = this.conflux.wallet.get(`${from}`);
+          if (currentAccount !== expectedAccount) {
+            throw new Error(`Account ${from} changed in wallet during batch execute`);
+          }
+        } else if (from && this.conflux.wallet.has(from)) {
+          throw new Error(`Account ${from} was added to wallet during batch execute`);
+        }
+      };
+      const assertSigningDecisions = () => {
+        for (const decision of signingDecisions.values()) {
+          assertSingleSigningDecision(decision);
+        }
+      };
+      const nonceState = {
+        accountNextNonces: { ...this.accountNextNonces },
+        accountUsedNonces: Object.fromEntries(
+          Object.entries(this.accountUsedNonces).map(([addr, used]) => [addr, { ...used }]),
+        ),
+      };
+
+      // prepare transaction nonce and sign it on execution-local copies
+      const _requests = [];
+      const { decodedRawTxs } = await this._prepareTxCommonInfo(workingRequests, signingDecisions, assertBatchState);
+      assertBatchState();
+      await this._prepareTxNonce(workingRequests, nonceState, decodedRawTxs, signingDecisions, assertBatchState);
+      assertBatchState();
+      await this._prepareGasAndStorage(workingRequests, ctx, assertBatchState);
+      assertBatchState();
+      assertSigningDecisions();
+      // eslint-disable-next-line no-plusplus
+      for (let i = 0; i < workingRequests.length; i++) {
+        const req = workingRequests[i];
+
+        if (req.method === SEND_TX_METHOD && req.params[0]) {
+          const decision = signingDecisions.get(req);
+          if (decision && decision.shouldLocalSign) {
+            assertBatchState();
+            assertSingleSigningDecision(decision);
+            // eslint-disable-next-line no-await-in-loop
+            const signedTx = await decision.expectedAccount.signTransaction(req.params[0]);
+            // change method to cfx_sendRawTransaction
+            req.method = SEND_RAW_TX_METHOD;
+            req.params = [signedTx.serialize()];
+          } else {
+            req.params[0] = this.conflux._formatCallTx(req.params[0]);
+          }
+        }
+
+        _requests[i] = req;
+      }
+
+      assertBatchState();
+      assertSigningDecisions();
+      this.requests = _requests;
+      this.accountNextNonces = nonceState.accountNextNonces;
+      this.accountUsedNonces = nonceState.accountUsedNonces;
+      // decode response
+      const results = await this.conflux.provider.batch(_requests);
+      return results.map((data, i) => {
+        if (data instanceof RPCError) { // If is error direct return
+          return data;
+        }
+        try {
+          return decoders[i](data);
+        } catch (err) {
+          return err;
+        }
+      });
+    } finally {
+      this._executing = false;
+    }
+  }
+
+  async _prepareTxNonce(
+    requests = this.requests,
+    nonceState = this,
+    decodedRawTxs = new Map(),
+    signingDecisions = null,
+    assertBatchState = null,
+  ) {
+    // Reserve all decoded raw transaction nonces first so earlier local drafts cannot collide with them.
     // eslint-disable-next-line no-plusplus
-    for (let i = 0; i < this.requests.length; i++) {
-      const req = this.requests[i];
+    for (let i = 0; i < requests.length; i++) {
+      const req = requests[i];
+      if (req.method === SEND_RAW_TX_METHOD) {
+        const _tx = decodedRawTxs.get(req) || Transaction.decodeRaw(req.params[0]);
+        this._markNonceUsed(_tx.from, _tx.nonce, nonceState);
+      }
+    }
+
+    // eslint-disable-next-line no-plusplus
+    for (let i = 0; i < requests.length; i++) {
+      const req = requests[i];
 
       if (req.method === SEND_TX_METHOD && req.params[0]) {
-        if (req.params[0].from && this.conflux.wallet.has(req.params[0].from)) {
-          // sign transaction
+        const decision = signingDecisions && signingDecisions.get(req);
+        const shouldLocalSign = decision
+          ? decision.shouldLocalSign
+          : Boolean(req.params[0].from && this.conflux.wallet.has(req.params[0].from));
+        if (shouldLocalSign) {
+          // prepare nonce
           const from = req.params[0].from;
-          const account = await this.conflux.wallet.get(`${from}`);
-          const signedTx = await account.signTransaction(req.params[0]);
-          // change method to cfx_sendRawTransaction
-          req.method = SEND_RAW_TX_METHOD;
-          req.params = [signedTx.serialize()];
-        } else {
-          req.params[0] = this.conflux._formatCallTx(req.params[0]);
+          let _nonce = req.params[0].nonce;
+          if (_nonce === undefined || _nonce === null || this._isNonceUsed(from, _nonce, nonceState)) {
+            if (assertBatchState) {
+              assertBatchState();
+            }
+            // eslint-disable-next-line no-await-in-loop
+            _nonce = await this._getNextNonce(from, nonceState);
+            if (assertBatchState) {
+              assertBatchState();
+            }
+            req.params[0].nonce = _nonce;
+          }
+          this._markNonceUsed(from, _nonce, nonceState);
         }
-      }
-
-      _requests[i] = req;
-    }
-
-    // decode response
-    const results = await this.conflux.provider.batch(_requests);
-    return results.map((data, i) => {
-      if (data instanceof RPCError) { // If is error direct return
-        return data;
-      }
-      return this.decoders[i](data);
-    });
-  }
-
-  async _prepareTxNonce() {
-    // eslint-disable-next-line no-plusplus
-    for (let i = 0; i < this.requests.length; i++) {
-      const req = this.requests[i];
-
-      if (req.method === SEND_RAW_TX_METHOD) {
-        const _tx = Transaction.decodeRaw(req.params[0]);
-        this._markNonceUsed(_tx.from, _tx.nonce);
-      }
-
-      if (
-        req.method === SEND_TX_METHOD
-        && req.params[0]
-        && req.params[0].from
-        && this.conflux.wallet.has(req.params[0].from)
-      ) {
-        // prepare nonce
-        const from = req.params[0].from;
-        let _nonce = req.params[0].nonce;
-        if (_nonce === undefined || _nonce === null || this._isNonceUsed(from, _nonce)) {
-          _nonce = await this._getNextNonce(from);
-          req.params[0].nonce = _nonce;
-        }
-        this._markNonceUsed(from, _nonce);
       }
     }
   }
 
-  async _prepareTxCommonInfo() {
+  async _prepareTxCommonInfo(requests = this.requests, signingDecisions = null, assertBatchState = null) {
+    const { defaultGasPrice } = this.conflux;
     let epochHeightPromise;
     let gasPricePromise;
     let maxPriorityFeePromise;
@@ -148,6 +275,9 @@ class BatchRequester {
 
     const getEpochHeight = () => {
       if (!epochHeightPromise) {
+        if (assertBatchState) {
+          assertBatchState();
+        }
         epochHeightPromise = this.conflux.cfx.epochNumber();
       }
       return epochHeightPromise;
@@ -155,6 +285,9 @@ class BatchRequester {
 
     const getGasPrice = () => {
       if (!gasPricePromise) {
+        if (assertBatchState) {
+          assertBatchState();
+        }
         gasPricePromise = this.conflux.cfx.gasPrice();
       }
       return gasPricePromise;
@@ -162,6 +295,9 @@ class BatchRequester {
 
     const getMaxPriorityFeePerGas = () => {
       if (!maxPriorityFeePromise) {
+        if (assertBatchState) {
+          assertBatchState();
+        }
         maxPriorityFeePromise = this.conflux.cfx.maxPriorityFeePerGas();
       }
       return maxPriorityFeePromise;
@@ -170,6 +306,9 @@ class BatchRequester {
     const getBaseFeePerGas = epochHeight => {
       const key = format.epochNumber(epochHeight);
       if (!baseFeePromises.has(key)) {
+        if (assertBatchState) {
+          assertBatchState();
+        }
         const promise = this.conflux.cfx.getBlockByEpochNumber(epochHeight, false).then(block => {
           if (!block) {
             throw new Error(`Block not found for epoch ${epochHeight}`);
@@ -182,21 +321,35 @@ class BatchRequester {
     };
 
     const txEntries = [];
+    const decodedRawTxs = new Map();
+    let hasLocalSign = false;
     let needsEpochHeight = false;
     let needsGasPrice = false;
     let needsMaxPriorityFee = false;
 
+    // Validate all drafts locally before any RPC calls.
     // eslint-disable-next-line no-plusplus
-    for (let i = 0; i < this.requests.length; i++) {
-      const req = this.requests[i];
+    for (let i = 0; i < requests.length; i++) {
+      const req = requests[i];
+
+      if (req.method === SEND_RAW_TX_METHOD && req.params[0]) {
+        decodedRawTxs.set(req, Transaction.decodeRaw(req.params[0]));
+      }
 
       if (req.method === SEND_TX_METHOD && req.params[0]) {
         const tx = req.params[0];
+        const decision = signingDecisions && signingDecisions.get(req);
+        const shouldLocalSign = decision
+          ? decision.shouldLocalSign
+          : Boolean(tx.from && this.conflux.wallet.has(tx.from));
+        if (shouldLocalSign) {
+          hasLocalSign = true;
+        }
         assertTxAddressNetwork(tx, this.conflux.networkId);
+        const normalizedSuppliedChainId = assertTxChainId(tx, undefined);
         const draft = { ...tx };
-
-        if (!draft.chainId) {
-          draft.chainId = this.conflux.networkId;
+        if (normalizedSuppliedChainId !== undefined) {
+          draft.chainId = normalizedSuppliedChainId;
         }
 
         if (!isDefined(draft.epochHeight)) {
@@ -209,19 +362,30 @@ class BatchRequester {
         const isEip1559 = draft.type === CONST.TRANSACTION_TYPE_EIP1559
           || (!isDefined(draft.type) && (hasMaxFee || hasMaxPriority));
 
-        if (isEip1559 && hasGasPrice) {
-          throw new Error('`gasPrice` should not be set for EIP-1559 transaction');
-        }
-
         if (isEip1559) {
           if (!hasMaxPriority) {
             needsMaxPriorityFee = true;
           }
-        } else if (!hasGasPrice) {
+        } else if (!hasGasPrice && !isDefined(defaultGasPrice)) {
           needsGasPrice = true;
         }
 
         txEntries.push({ tx, draft, isEip1559, hasMaxFee });
+      }
+    }
+
+    let expectedChainId;
+    if (hasLocalSign || ((txEntries.length > 0 || decodedRawTxs.size > 0) && this.conflux._hasNetworkOrChainContext())) {
+      expectedChainId = await this.conflux._resolveExpectedChainId();
+      if (assertBatchState) {
+        assertBatchState();
+      }
+      for (const decodedTx of decodedRawTxs.values()) {
+        assertTxChainId(decodedTx, expectedChainId);
+      }
+      for (const { tx, draft } of txEntries) {
+        assertTxChainId(tx, expectedChainId);
+        draft.chainId = expectedChainId;
       }
     }
 
@@ -232,6 +396,9 @@ class BatchRequester {
         const commonEpochHeight = await getEpochHeight();
         if (stopped) {
           return;
+        }
+        if (assertBatchState) {
+          assertBatchState();
         }
         for (const { draft } of txEntries) {
           if (!isDefined(draft.epochHeight)) {
@@ -264,6 +431,9 @@ class BatchRequester {
             const epoch = epochsToFetch[nextIndex];
             nextIndex += 1;
             try {
+              if (assertBatchState) {
+                assertBatchState();
+              }
               // eslint-disable-next-line no-await-in-loop
               await getBaseFeePerGas(epoch);
             } catch (err) {
@@ -305,8 +475,13 @@ class BatchRequester {
           delete draft.maxPriorityFeePerGas;
         }
         if (!isDefined(draft.gasPrice)) {
-          // eslint-disable-next-line no-await-in-loop
-          draft.gasPrice = await getGasPrice();
+          if (isDefined(defaultGasPrice)) {
+            draft.gasPrice = defaultGasPrice;
+          } else {
+            // eslint-disable-next-line no-await-in-loop
+            const rpcGasPrice = await getGasPrice();
+            draft.gasPrice = JSBI.equal(format.bigUInt(rpcGasPrice), ZERO) ? CONST.MIN_GAS_PRICE : rpcGasPrice;
+          }
         }
       }
     }
@@ -319,17 +494,24 @@ class BatchRequester {
       });
       Object.assign(tx, draft);
     }
+
+    return { expectedChainId, decodedRawTxs };
   }
 
-  async _prepareGasAndStorage() {
+  async _prepareGasAndStorage(requests = this.requests, ctx = null, assertBatchState = null) {
     // eslint-disable-next-line no-plusplus
-    for (let i = 0; i < this.requests.length; i++) {
-      const req = this.requests[i];
+    for (let i = 0; i < requests.length; i++) {
+      const req = requests[i];
 
       if (req.method === SEND_TX_METHOD && req.params[0]) {
         const missingGas = req.params[0].gas === undefined || req.params[0].gas === null;
         const missingStorageLimit = req.params[0].storageLimit === undefined || req.params[0].storageLimit === null;
         if (missingGas || missingStorageLimit) {
+          if (assertBatchState) {
+            assertBatchState();
+          } else if (ctx) {
+            this.conflux._assertNetworkContext(ctx, 'batch execute');
+          }
           const estimateTx = { ...req.params[0] };
           if (missingGas) {
             delete estimateTx.gas;
@@ -337,10 +519,14 @@ class BatchRequester {
           if (missingStorageLimit) {
             delete estimateTx.storageLimit;
           }
+          // eslint-disable-next-line no-await-in-loop
           const {
             gasLimit,
             storageCollateralized,
           } = await this.conflux.cfx.estimateGasAndCollateral(estimateTx);
+          if (assertBatchState) {
+            assertBatchState();
+          }
           if (missingGas) {
             req.params[0].gas = gasLimit;
           }
@@ -352,35 +538,35 @@ class BatchRequester {
     }
   }
 
-  _markNonceUsed(from, nonce) {
+  _markNonceUsed(from, nonce, nonceState = this) {
     from = format.address(from, this.conflux.networkId);
     nonce = format.bigUInt(nonce);
 
-    if (!this.accountUsedNonces[from]) {
-      this.accountUsedNonces[from] = {};
+    if (!nonceState.accountUsedNonces[from]) {
+      nonceState.accountUsedNonces[from] = {};
     }
-    this.accountUsedNonces[from][nonce] = true;
+    nonceState.accountUsedNonces[from][nonce] = true;
   }
 
-  _isNonceUsed(from, nonce) {
+  _isNonceUsed(from, nonce, nonceState = this) {
     from = format.address(from, this.conflux.networkId);
     nonce = format.bigUInt(nonce);
 
-    return this.accountUsedNonces[from] && this.accountUsedNonces[from][nonce];
+    return nonceState.accountUsedNonces[from] && nonceState.accountUsedNonces[from][nonce];
   }
 
-  async _getNextNonce(from) {
+  async _getNextNonce(from, nonceState = this) {
     from = format.address(from, this.conflux.networkId);
-    let _nonce = this.accountNextNonces[from];
+    let _nonce = nonceState.accountNextNonces[from];
     if (_nonce === undefined) {
       _nonce = await this.conflux.advanced.getNextUsableNonce(from);
     }
-    //
-    while (this.accountUsedNonces[from] && this.accountUsedNonces[from][_nonce]) {
-      _nonce += BigInt(1);
+    _nonce = format.bigUInt(_nonce);
+    while (nonceState.accountUsedNonces[from] && nonceState.accountUsedNonces[from][_nonce]) {
+      _nonce = JSBI.add(_nonce, ONE);
     }
 
-    this.accountNextNonces[from] = _nonce + BigInt(1); // update next nonce
+    nonceState.accountNextNonces[from] = JSBI.add(_nonce, ONE); // update next nonce
 
     return _nonce;
   }

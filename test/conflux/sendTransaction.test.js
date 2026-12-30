@@ -23,7 +23,7 @@ test('sendTransaction remote', async () => {
   expect(conflux.wallet.has(HEX_ADDRESS)).toEqual(false);
 
   await conflux.sendTransaction({}, PASSWORD);
-  expect(call).toHaveBeenLastCalledWith('cfx_sendTransaction', {}, PASSWORD);
+  expect(call).toHaveBeenLastCalledWith('cfx_sendTransaction', { chainId: '0x1' }, PASSWORD);
 
   /* await conflux.sendTransaction({
     from: HEX_ADDRESS,
