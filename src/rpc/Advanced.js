@@ -119,10 +119,10 @@ class AdvancedRPCUtilities {
       if (!callerSuppliedGasPrice) {
         delete estimateTx.gasPrice;
       }
-      if (!callerSuppliedMaxFee) {
+      if (!callerSuppliedMaxFee && !callerSuppliedGasPrice) {
         delete estimateTx.maxFeePerGas;
       }
-      if (!callerSuppliedMaxPriority) {
+      if (!callerSuppliedMaxPriority && !callerSuppliedGasPrice) {
         delete estimateTx.maxPriorityFeePerGas;
       }
       return {

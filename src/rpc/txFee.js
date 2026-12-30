@@ -18,8 +18,13 @@ function cloneAddress(value) {
   if (Buffer.isBuffer(value) || value instanceof Uint8Array) {
     return format.hex(value);
   }
-  if (value && typeof value === 'object' && typeof value.address === 'string') {
-    return String(value);
+  if (value && typeof value === 'object') {
+    if (typeof value.address === 'string') {
+      return value.address;
+    }
+    if (typeof value.toString === 'function' && value.toString !== Object.prototype.toString) {
+      return value.toString();
+    }
   }
   return value;
 }
@@ -216,6 +221,7 @@ async function resolveAutoTxFees(tx, {
         if (!isUnsupportedRpcMethodError(err)) {
           throw err;
         }
+        hasFetchedBaseFee = true;
         tx.type = pre1559Type;
       }
     }

@@ -523,10 +523,10 @@ class CFX extends RPCMethodFactory {
         if (!callerSuppliedGasPrice) {
           delete estimateOptions.gasPrice;
         }
-        if (!callerSuppliedMaxFee) {
+        if (!callerSuppliedMaxFee && !callerSuppliedGasPrice) {
           delete estimateOptions.maxFeePerGas;
         }
-        if (!callerSuppliedMaxPriority) {
+        if (!callerSuppliedMaxPriority && !callerSuppliedGasPrice) {
           delete estimateOptions.maxPriorityFeePerGas;
         }
         const { gasUsed, storageCollateralized } = await this.estimateGasAndCollateral(estimateOptions);

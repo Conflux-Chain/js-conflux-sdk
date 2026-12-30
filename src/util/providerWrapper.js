@@ -121,28 +121,28 @@ async function populateTxFees(txInfo, { getMaxPriorityFeePerGas, getLatestBlock,
   }
   if (!isDefined(txInfo.gasPrice)) {
     let fallbackPrice = JSBI.BigInt(MIN_GAS_PRICE);
-    if (!hasFetchedBaseFee) {
-      try {
-        await getBaseFeePerGas();
-      } catch (err) {
-        if (!isUnsupportedRpcMethodError(err)) {
-          throw err;
-        }
-      }
-    }
-    if (getGasPrice) {
-      try {
-        const rpcPrice = await getGasPrice();
-        if (isDefined(rpcPrice)) {
-          const normalizedRpcPrice = format.bigUInt(rpcPrice);
-          if (JSBI.greaterThan(normalizedRpcPrice, fallbackPrice)) {
-            fallbackPrice = normalizedRpcPrice;
+    const [, rpcPrice] = await Promise.all([
+      !hasFetchedBaseFee
+        ? getBaseFeePerGas().catch(err => {
+          if (!isUnsupportedRpcMethodError(err)) {
+            throw err;
           }
-        }
-      } catch (err) {
-        if (!isUnsupportedRpcMethodError(err)) {
-          throw err;
-        }
+          return undefined;
+        })
+        : Promise.resolve(cachedBaseFee),
+      getGasPrice
+        ? getGasPrice().catch(err => {
+          if (!isUnsupportedRpcMethodError(err)) {
+            throw err;
+          }
+          return undefined;
+        })
+        : Promise.resolve(undefined),
+    ]);
+    if (isDefined(rpcPrice)) {
+      const normalizedRpcPrice = format.bigUInt(rpcPrice);
+      if (JSBI.greaterThan(normalizedRpcPrice, fallbackPrice)) {
+        fallbackPrice = normalizedRpcPrice;
       }
     }
     if (isDefined(cachedBaseFee)) {
