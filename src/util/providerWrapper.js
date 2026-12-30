@@ -1,5 +1,12 @@
 const Transaction = require('../Transaction');
-const { MIN_GAS_PRICE, TRANSACTION_TYPE_EIP2930, TRANSACTION_TYPE_EIP1559, EPOCH_NUMBER } = require('../CONST');
+const {
+  MIN_GAS_PRICE,
+  TRANSACTION_TYPE_EIP2930,
+  TRANSACTION_TYPE_EIP1559,
+  EPOCH_NUMBER,
+  MAINNET_ID,
+  TESTNET_ID,
+} = require('../CONST');
 const cfxFormat = require('../rpc/types/formatter');
 const JSBI = require('./jsbi');
 const {
@@ -148,13 +155,17 @@ async function populateTxFees(txInfo, { getMaxPriorityFeePerGas, getLatestBlock,
   }
 }
 
-async function useEthereumPrepareTx(txInfo, callRPC, trustedNetworkId) {
+async function useEthereumPrepareTx(txInfo, callRPC, trustedNetworkId, expectedChainId) {
   let connectedChainId;
   await Promise.all([
     callRPC({ method: 'eth_chainId' }).then(chainId => {
       connectedChainId = chainId;
+      const normalizedConnectedChainId = format.uInt(chainId);
+      if (isDefined(expectedChainId) && normalizedConnectedChainId !== expectedChainId) {
+        throw new Error(`connected chainId (${chainId}) does not match configured chainId (${expectedChainId})`);
+      }
       if (isDefined(txInfo.chainId)) {
-        if (format.uInt(txInfo.chainId) !== format.uInt(chainId)) {
+        if (format.uInt(txInfo.chainId) !== normalizedConnectedChainId) {
           throw new Error(`transaction chainId (${txInfo.chainId}) does not match connected chainId (${chainId})`);
         }
       } else {
@@ -211,6 +222,12 @@ function wrapEthereum(provider, options = {}) {
   const trustedNetworkId = options && isDefined(options.networkId)
     ? format.uInt(options.networkId)
     : undefined;
+  let expectedChainId;
+  if (options && isDefined(options.chainId)) {
+    expectedChainId = format.uInt(options.chainId);
+  } else if (isDefined(trustedNetworkId)) {
+    expectedChainId = trustedNetworkId;
+  }
   const originRequest = provider.request.bind(provider);
 
   async function request(payload) {
@@ -236,7 +253,7 @@ function wrapEthereum(provider, options = {}) {
     if (!preparedTx.gas || !isDefined(preparedTx.storageLimit)) {
       throw new Error("'gas' and 'storageLimit' field is needed");
     }
-    await useEthereumPrepareTx(preparedTx, originRequest, trustedNetworkId);
+    await useEthereumPrepareTx(preparedTx, originRequest, trustedNetworkId, expectedChainId);
     const rawTx = await signWithMetaMask(preparedTx);
     return originRequest({
       method: 'eth_sendRawTransaction',
@@ -269,7 +286,7 @@ async function useConfluxPrepareTx(txInfo, callRPC, trustedNetworkId) {
       : Promise.resolve(),
     populateTxFees(txInfo, {
       getMaxPriorityFeePerGas: () => callRPC('cfx_maxPriorityFeePerGas'),
-      getLatestBlock: () => callRPC('cfx_getBlockByEpochNumber', EPOCH_NUMBER.LATEST_STATE, false),
+      getLatestBlock: () => callRPC('cfx_getBlockByEpochNumber', EPOCH_NUMBER.LATEST_MINED, false),
       getGasPrice: () => callRPC('cfx_gasPrice'),
     }),
   ]);
@@ -284,7 +301,11 @@ async function useConfluxPrepareTx(txInfo, callRPC, trustedNetworkId) {
   } else if (isDefined(trustedNetworkId)) {
     effectiveNetworkId = format.uInt(trustedNetworkId);
   } else {
-    effectiveNetworkId = format.uInt(nodeStatus.chainId);
+    const statusChainId = format.uInt(nodeStatus.chainId);
+    if (statusChainId !== MAINNET_ID && statusChainId !== TESTNET_ID) {
+      throw new Error('Unable to determine networkId from node status; pass options.networkId to wrapConflux');
+    }
+    effectiveNetworkId = statusChainId;
   }
   if (isDefined(txInfo.networkId) && format.uInt(txInfo.networkId) !== effectiveNetworkId) {
     throw new Error(`transaction networkId (${txInfo.networkId}) does not match node networkId (${effectiveNetworkId})`);

@@ -74,6 +74,17 @@ class AdvancedRPCUtilities {
     let txOptions = options;
     if (options && typeof options === 'object') {
       txOptions = { ...options };
+      let rawAccessList = null;
+      if (Array.isArray(txOptions.accessList)) {
+        rawAccessList = txOptions.accessList;
+      } else if (txOptions.accessList && Array.isArray(txOptions.accessList.entries)) {
+        rawAccessList = txOptions.accessList.entries;
+      }
+      if (rawAccessList) {
+        txOptions.accessList = rawAccessList.map(entry => (
+          Array.isArray(entry) ? { address: entry[0], storageKeys: entry[1] } : entry
+        ));
+      }
       normalizeEip1559GasPrice(txOptions);
       validateFeeFields(txOptions);
     }

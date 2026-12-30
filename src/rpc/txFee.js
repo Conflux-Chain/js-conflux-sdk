@@ -233,6 +233,12 @@ async function resolveAutoTxFees(tx, {
           }
         }
       } else {
+        if (isDefined(baseFeePerGas)) {
+          const normalizedBaseFee = format.bigUInt(baseFeePerGas);
+          if (JSBI.lessThan(format.bigUInt(defaultGasPrice), normalizedBaseFee)) {
+            throw new Error(`Configured defaultGasPrice (${defaultGasPrice}) is lower than current baseFeePerGas (${normalizedBaseFee})`);
+          }
+        }
         tx.gasPrice = defaultGasPrice;
       }
     }
