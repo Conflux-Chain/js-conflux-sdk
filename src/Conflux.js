@@ -483,6 +483,8 @@ class Conflux {
             this._mismatchedChainContext = null;
           } else if (isSameMismatchedProvider) {
             throw new Error(this._mismatchedChainContext.message);
+          } else {
+            throw new Error('Unable to determine chainId from node status');
           }
         } else {
           this._mismatchedChainContext = null;
