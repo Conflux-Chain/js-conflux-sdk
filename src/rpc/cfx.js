@@ -630,13 +630,18 @@ class CFX extends RPCMethodFactory {
     return this._populateAndSignTransaction(tx, ctx);
   }
 
-  async _populateAndSignTransaction(tx, ctx) {
+  async _populateAndSignTransaction(tx, ctx, signingDecision = null) {
     await this._populateTransaction(tx, ctx);
     this.conflux._assertNetworkContext(ctx, 'populateAndSignTransaction');
-    const account = await this.conflux.wallet.get(`${tx.from}`);
+    this._assertSendSigningDecision(signingDecision);
+    const account = signingDecision && signingDecision.expectedAccount
+      ? signingDecision.expectedAccount
+      : await this.conflux.wallet.get(`${tx.from}`);
     this.conflux._assertNetworkContext(ctx, 'populateAndSignTransaction');
+    this._assertSendSigningDecision(signingDecision);
     const signedTx = await account.signTransaction(tx);
     this.conflux._assertNetworkContext(ctx, 'populateAndSignTransaction');
+    this._assertSendSigningDecision(signingDecision);
     return signedTx.serialize();
   }
 
@@ -677,7 +682,7 @@ class CFX extends RPCMethodFactory {
       : Boolean(from && this.conflux.wallet.has(`${from}`));
 
     if (shouldLocalSign) {
-      const rawTx = await this._populateAndSignTransaction(txSnapshot, ctx);
+      const rawTx = await this._populateAndSignTransaction(txSnapshot, ctx, signingDecision);
       this.conflux._assertNetworkContext(ctx, 'sendTransaction');
       this._assertSendSigningDecision(signingDecision);
       return this._sendRawTransaction(rawTx);

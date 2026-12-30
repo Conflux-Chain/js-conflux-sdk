@@ -2,6 +2,7 @@ const RPCError = require('../provider/RPCError');
 const Transaction = require('../Transaction');
 const CONST = require('../CONST');
 const format = require('../util/format');
+const JSBI = require('../util/jsbi');
 const { assertTxAddressNetwork, assertTxChainId } = require('../util/address');
 const {
   isDefined,
@@ -14,6 +15,7 @@ const {
 const SEND_TX_METHOD = 'cfx_sendTransaction';
 const SEND_RAW_TX_METHOD = 'cfx_sendRawTransaction';
 const BASE_FEE_FETCH_CONCURRENCY = 8;
+const ONE = JSBI.BigInt(1);
 
 function cloneRpcParam(value) {
   if (Buffer.isBuffer(value)) {
@@ -223,14 +225,19 @@ class BatchRequester {
     signingDecisions = null,
     assertBatchState = null,
   ) {
+    // Reserve all decoded raw transaction nonces first so earlier local drafts cannot collide with them.
     // eslint-disable-next-line no-plusplus
     for (let i = 0; i < requests.length; i++) {
       const req = requests[i];
-
       if (req.method === SEND_RAW_TX_METHOD) {
         const _tx = decodedRawTxs.get(req) || Transaction.decodeRaw(req.params[0]);
         this._markNonceUsed(_tx.from, _tx.nonce, nonceState);
       }
+    }
+
+    // eslint-disable-next-line no-plusplus
+    for (let i = 0; i < requests.length; i++) {
+      const req = requests[i];
 
       if (req.method === SEND_TX_METHOD && req.params[0]) {
         const decision = signingDecisions && signingDecisions.get(req);
@@ -552,12 +559,12 @@ class BatchRequester {
     if (_nonce === undefined) {
       _nonce = await this.conflux.advanced.getNextUsableNonce(from);
     }
-    //
+    _nonce = format.bigUInt(_nonce);
     while (nonceState.accountUsedNonces[from] && nonceState.accountUsedNonces[from][_nonce]) {
-      _nonce += BigInt(1);
+      _nonce = JSBI.add(_nonce, ONE);
     }
 
-    nonceState.accountNextNonces[from] = _nonce + BigInt(1); // update next nonce
+    nonceState.accountNextNonces[from] = JSBI.add(_nonce, ONE); // update next nonce
 
     return _nonce;
   }
