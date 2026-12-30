@@ -20,17 +20,13 @@ function cloneRpcParam(value) {
     return Buffer.from(value);
   }
   if (ArrayBuffer.isView(value)) {
-    return new Uint8Array(value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength));
+    return new value.constructor(value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength));
   }
   if (Array.isArray(value)) {
     return value.map(cloneRpcParam);
   }
   if (value && typeof value === 'object' && Object.getPrototypeOf(value) === Object.prototype) {
-    const cloned = {};
-    for (const [k, v] of Object.entries(value)) {
-      cloned[k] = cloneRpcParam(v);
-    }
-    return cloned;
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, cloneRpcParam(v)]));
   }
   return value;
 }

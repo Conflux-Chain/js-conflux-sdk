@@ -420,11 +420,16 @@ class CFX extends RPCMethodFactory {
     let ctx;
     let captureError;
     let txSnapshot = options;
+    let signingDecision = null;
     try {
       ctx = this.conflux._captureNetworkContext();
       if (options && typeof options === 'object') {
         txSnapshot = cloneTxOption(options);
       }
+      const from = txSnapshot && txSnapshot.from;
+      const shouldLocalSign = Boolean(from && this.conflux.wallet.has(`${from}`));
+      const expectedAccount = shouldLocalSign ? this.conflux.wallet.get(`${from}`) : null;
+      signingDecision = { from, shouldLocalSign, expectedAccount };
     } catch (err) {
       captureError = err;
     }
@@ -433,7 +438,7 @@ class CFX extends RPCMethodFactory {
         throw captureError;
       }
       this.conflux._assertNetworkContext(ctx, 'sendTransaction');
-      return this._sendTransaction(txSnapshot, ctx, ...extra);
+      return this._sendTransaction(txSnapshot, ctx, signingDecision, ...extra);
     }, []);
   }
 
@@ -644,12 +649,37 @@ class CFX extends RPCMethodFactory {
    * @param {string} [password] Optional password to unlock account in fullnode
    * @return {Promise<string>} Transaction hash
    */
-  async _sendTransaction(txSnapshot, ctx, ...extra) {
-    addressUtil.assertTxAddressNetwork(txSnapshot, this.conflux.networkId);
+  _assertSendSigningDecision(signingDecision) {
+    if (!signingDecision) {
+      return;
+    }
+    const { from, shouldLocalSign, expectedAccount } = signingDecision;
+    if (shouldLocalSign) {
+      if (!from || !this.conflux.wallet.has(`${from}`)) {
+        throw new Error(`Account ${from} was removed from wallet during sendTransaction`);
+      }
+      const currentAccount = this.conflux.wallet.get(`${from}`);
+      if (currentAccount !== expectedAccount) {
+        throw new Error(`Account ${from} changed in wallet during sendTransaction`);
+      }
+    } else if (from && this.conflux.wallet.has(`${from}`)) {
+      throw new Error(`Account ${from} was added to wallet during sendTransaction`);
+    }
+  }
 
-    if (this.conflux.wallet.has(`${txSnapshot.from}`)) {
+  async _sendTransaction(txSnapshot, ctx, signingDecision, ...extra) {
+    addressUtil.assertTxAddressNetwork(txSnapshot, this.conflux.networkId);
+    const from = txSnapshot.from;
+    this._assertSendSigningDecision(signingDecision);
+
+    const shouldLocalSign = signingDecision
+      ? signingDecision.shouldLocalSign
+      : Boolean(from && this.conflux.wallet.has(`${from}`));
+
+    if (shouldLocalSign) {
       const rawTx = await this._populateAndSignTransaction(txSnapshot, ctx);
       this.conflux._assertNetworkContext(ctx, 'sendTransaction');
+      this._assertSendSigningDecision(signingDecision);
       return this._sendRawTransaction(rawTx);
     }
 
@@ -664,9 +694,7 @@ class CFX extends RPCMethodFactory {
       ? await this.conflux._resolveExpectedChainId()
       : undefined;
     this.conflux._assertNetworkContext(ctx, 'sendTransaction');
-    if (txSnapshot.from && this.conflux.wallet.has(`${txSnapshot.from}`)) {
-      throw new Error(`Account ${txSnapshot.from} was added to wallet during sendTransaction`);
-    }
+    this._assertSendSigningDecision(signingDecision);
     const txToSend = addressUtil.prepareTxChainId(txSnapshot, expectedChainId);
 
     return this.conflux.request({

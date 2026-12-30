@@ -36,12 +36,26 @@ function cloneQuantity(value) {
   return value;
 }
 
+const TX_KNOWN_FIELDS = [
+  'from',
+  'to',
+  'data',
+  'accessList',
+  'chainId',
+  ...QUANTITY_FIELDS,
+];
+
 function cloneAddress(value) {
   if (Buffer.isBuffer(value) || value instanceof Uint8Array) {
     return format.hex(value);
   }
-  if (value && typeof value === 'object' && typeof value.address === 'string') {
-    return String(value);
+  if (value && typeof value === 'object') {
+    if (typeof value.address === 'string') {
+      return String(value);
+    }
+    if (typeof value.toString === 'function' && value.toString !== Object.prototype.toString) {
+      return value.toString();
+    }
   }
   return value;
 }
@@ -58,6 +72,11 @@ function cloneTxOption(txOption) {
     return txOption;
   }
   const cloned = { ...txOption };
+  for (const field of TX_KNOWN_FIELDS) {
+    if (!Object.prototype.hasOwnProperty.call(cloned, field) && field in txOption) {
+      cloned[field] = txOption[field];
+    }
+  }
   if (Object.prototype.hasOwnProperty.call(cloned, 'data')) {
     cloned.data = cloneBinary(cloned.data);
   }
@@ -74,8 +93,9 @@ function cloneTxOption(txOption) {
   if (Object.prototype.hasOwnProperty.call(cloned, 'chainId') && cloned.chainId !== undefined && cloned.chainId !== null) {
     cloned.chainId = normalizeChainId(cloned.chainId);
   }
-  if (Array.isArray(txOption.accessList)) {
-    cloned.accessList = txOption.accessList.map(entry => {
+  const accessList = cloned.accessList;
+  if (Array.isArray(accessList)) {
+    cloned.accessList = accessList.map(entry => {
       if (entry instanceof AccessListEntry) {
         return new AccessListEntry(entry.address, cloneStorageKeys(entry.storageKeys), entry.networkId);
       }

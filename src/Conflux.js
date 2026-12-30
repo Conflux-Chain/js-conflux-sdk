@@ -271,7 +271,11 @@ class Conflux {
   _expectedChainId() {
     if (this._configuredChainId !== undefined && this._configuredChainId !== null) {
       if (
-        (this.provider === this._configuredProvider && (this.provider && this.provider.url) === this._configuredProviderUrl)
+        (
+          this._networkRefreshGen === 0
+          && this.provider === this._configuredProvider
+          && (this.provider && this.provider.url) === this._configuredProviderUrl
+        )
         || (
           this._discoveredChainIdGen === this._networkRefreshGen
           && this._discoveredChainIdProvider === this.provider

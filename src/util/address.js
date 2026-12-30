@@ -182,11 +182,20 @@ function assertTxAddressNetwork(tx, networkId) {
 }
 
 function describeInvalidChainId(value) {
-  if (typeof value === 'string' && value.length > 64) {
-    return `${value.slice(0, 32)}... (length ${value.length})`;
+  if (typeof value === 'bigint' || value instanceof JSBI) {
+    return 'out-of-range integer';
+  }
+  if (typeof value === 'string') {
+    return value.length > 64 ? `${value.slice(0, 32)}... (length ${value.length})` : value;
   }
   if (Buffer.isBuffer(value) || value instanceof Uint8Array) {
     return `bytes(length ${value.length})`;
+  }
+  if (Array.isArray(value)) {
+    return `Array(length ${value.length})`;
+  }
+  if (value && typeof value === 'object') {
+    return 'object';
   }
   return String(value);
 }
