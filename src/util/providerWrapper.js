@@ -70,9 +70,16 @@ async function populateTxFees(txInfo, { getMaxPriorityFeePerGas, getLatestBlock,
   let hasFetchedBaseFee = false;
   const getBaseFeePerGas = async () => {
     if (!hasFetchedBaseFee) {
-      const block = await getLatestBlock();
-      cachedBaseFee = block && block.baseFeePerGas;
-      hasFetchedBaseFee = true;
+      try {
+        const block = await getLatestBlock();
+        cachedBaseFee = block && block.baseFeePerGas;
+        hasFetchedBaseFee = true;
+      } catch (err) {
+        if (isUnsupportedRpcMethodError(err)) {
+          hasFetchedBaseFee = true;
+        }
+        throw err;
+      }
     }
     return cachedBaseFee;
   };
@@ -166,7 +173,8 @@ async function useEthereumPrepareTx(txInfo, callRPC, trustedNetworkId) {
       getGasPrice: () => callRPC({ method: 'eth_gasPrice', params: [] }),
     }),
     !isDefined(txInfo.nonce)
-      ? callRPC({ method: 'eth_getTransactionCount', params: [txInfo.from] }).then(nonce => { txInfo.nonce = nonce; })
+      ? callRPC({ method: 'eth_getTransactionCount', params: [format.hexAddress(txInfo.from), 'pending'] })
+        .then(nonce => { txInfo.nonce = nonce; })
       : Promise.resolve(),
   ]);
   const effectiveNetworkId = isDefined(trustedNetworkId)
@@ -264,9 +272,6 @@ async function useConfluxPrepareTx(txInfo, callRPC, trustedNetworkId) {
       getLatestBlock: () => callRPC('cfx_getBlockByEpochNumber', EPOCH_NUMBER.LATEST_STATE, false),
       getGasPrice: () => callRPC('cfx_gasPrice'),
     }),
-    !isDefined(txInfo.nonce)
-      ? callRPC('cfx_getNextNonce', txInfo.from).then(nonce => { txInfo.nonce = nonce; })
-      : Promise.resolve(),
   ]);
 
   let effectiveNetworkId;
@@ -278,15 +283,16 @@ async function useConfluxPrepareTx(txInfo, callRPC, trustedNetworkId) {
     effectiveNetworkId = statusNetworkId;
   } else if (isDefined(trustedNetworkId)) {
     effectiveNetworkId = format.uInt(trustedNetworkId);
-  } else if (nodeStatus && isDefined(nodeStatus.chainId)) {
-    effectiveNetworkId = format.uInt(nodeStatus.chainId);
   } else {
-    effectiveNetworkId = format.uInt(txInfo.chainId);
+    effectiveNetworkId = format.uInt(nodeStatus.chainId);
   }
   if (isDefined(txInfo.networkId) && format.uInt(txInfo.networkId) !== effectiveNetworkId) {
     throw new Error(`transaction networkId (${txInfo.networkId}) does not match node networkId (${effectiveNetworkId})`);
   }
   assertTxAddressNetwork(txInfo, effectiveNetworkId);
+  if (!isDefined(txInfo.nonce)) {
+    txInfo.nonce = await callRPC('cfx_getNextNonce', format.address(txInfo.from, effectiveNetworkId));
+  }
   if (needsEstimate) {
     const chainId = Number(txInfo.chainId);
     if (Number.isNaN(chainId)) {

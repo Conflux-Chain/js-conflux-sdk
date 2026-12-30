@@ -226,14 +226,14 @@ async function resolveAutoTxFees(tx, {
       if (defaultGasPrice === undefined) {
         const rpcGasPrice = await getGasPrice();
         tx.gasPrice = JSBI.equal(format.bigUInt(rpcGasPrice), ZERO) ? CONST.MIN_GAS_PRICE : rpcGasPrice;
+        if (isDefined(baseFeePerGas)) {
+          const normalizedBaseFee = format.bigUInt(baseFeePerGas);
+          if (JSBI.greaterThan(normalizedBaseFee, format.bigUInt(tx.gasPrice))) {
+            tx.gasPrice = normalizedBaseFee;
+          }
+        }
       } else {
         tx.gasPrice = defaultGasPrice;
-      }
-      if (isDefined(baseFeePerGas)) {
-        const normalizedBaseFee = format.bigUInt(baseFeePerGas);
-        if (JSBI.greaterThan(normalizedBaseFee, format.bigUInt(tx.gasPrice))) {
-          tx.gasPrice = normalizedBaseFee;
-        }
       }
     }
     delete tx.maxFeePerGas;
