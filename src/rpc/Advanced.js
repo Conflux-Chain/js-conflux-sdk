@@ -101,6 +101,9 @@ class AdvancedRPCUtilities {
       }
       return block.baseFeePerGas;
     };
+    const callerSuppliedGasPrice = isDefined(options.gasPrice);
+    const callerSuppliedMaxFee = isDefined(options.maxFeePerGas);
+    const callerSuppliedMaxPriority = isDefined(options.maxPriorityFeePerGas);
     const resolveFees = async () => {
       const feeDraft = { ...options };
       await resolveAutoTxFees(feeDraft, {
@@ -112,9 +115,19 @@ class AdvancedRPCUtilities {
       const price = feeDraft.type === CONST.TRANSACTION_TYPE_EIP1559
         ? feeDraft.maxFeePerGas
         : feeDraft.gasPrice;
+      const estimateTx = { ...feeDraft };
+      if (!callerSuppliedGasPrice) {
+        delete estimateTx.gasPrice;
+      }
+      if (!callerSuppliedMaxFee) {
+        delete estimateTx.maxFeePerGas;
+      }
+      if (!callerSuppliedMaxPriority) {
+        delete estimateTx.maxPriorityFeePerGas;
+      }
       return {
         price,
-        estimateTx: feeDraft,
+        estimateTx,
       };
     };
 

@@ -493,6 +493,10 @@ class CFX extends RPCMethodFactory {
       options.epochHeight = await this.epochNumber();
     }
 
+    const callerSuppliedGasPrice = options.gasPrice !== undefined && options.gasPrice !== null;
+    const callerSuppliedMaxFee = options.maxFeePerGas !== undefined && options.maxFeePerGas !== null;
+    const callerSuppliedMaxPriority = options.maxPriorityFeePerGas !== undefined && options.maxPriorityFeePerGas !== null;
+
     await resolveAutoTxFees(options, {
       defaultGasPrice,
       getBaseFeePerGas: async () => {
@@ -515,7 +519,17 @@ class CFX extends RPCMethodFactory {
         gas = CONST.TRANSACTION_GAS;
         storageLimit = CONST.TRANSACTION_STORAGE_LIMIT;
       } else {
-        const { gasUsed, storageCollateralized } = await this.estimateGasAndCollateral(options);
+        const estimateOptions = { ...options };
+        if (!callerSuppliedGasPrice) {
+          delete estimateOptions.gasPrice;
+        }
+        if (!callerSuppliedMaxFee) {
+          delete estimateOptions.maxFeePerGas;
+        }
+        if (!callerSuppliedMaxPriority) {
+          delete estimateOptions.maxPriorityFeePerGas;
+        }
+        const { gasUsed, storageCollateralized } = await this.estimateGasAndCollateral(estimateOptions);
         gas = gasUsed;
         storageLimit = storageCollateralized;
       }

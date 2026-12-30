@@ -223,6 +223,16 @@ async function resolveAutoTxFees(tx, {
 
   const populateLegacyGasPrice = async () => {
     if (!isDefined(tx.gasPrice)) {
+      if (!hasFetchedBaseFee) {
+        try {
+          await fetchBaseFeePerGas();
+        } catch (err) {
+          if (!isUnsupportedRpcMethodError(err)) {
+            throw err;
+          }
+          hasFetchedBaseFee = true;
+        }
+      }
       if (defaultGasPrice === undefined) {
         const rpcGasPrice = await getGasPrice();
         tx.gasPrice = JSBI.equal(format.bigUInt(rpcGasPrice), ZERO) ? CONST.MIN_GAS_PRICE : rpcGasPrice;
