@@ -1093,7 +1093,7 @@ class Conflux {
    * - `Boolean` willPayTxFee: false if the transaction is eligible for gas sponsorship, true otherwise
    */
   async estimateGasAndCollateralAdvance(options, epochNumber) {
-    return this.cfx.estimateGasAndCollateralAdvance(options, epochNumber);
+    return this.advanced.estimateGasAndCollateralAdvance(options, epochNumber);
   }
 
   /**

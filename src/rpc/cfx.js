@@ -9,10 +9,7 @@ const PendingTransaction = require('../subscribe/PendingTransaction');
 const Contract = require('../contract');
 const RPCTypes = require('./types/index');
 const {
-  isDefined,
-  normalizeTxType,
-  validateFeeFields,
-  populateEip1559Fees,
+  resolveAutoTxFees,
 } = require('./txFee');
 
 /**
@@ -496,33 +493,22 @@ class CFX extends RPCMethodFactory {
       options.epochHeight = await this.epochNumber();
     }
 
-    normalizeTxType(options);
-    const { hasMaxFee, hasMaxPriority } = validateFeeFields(options);
+    const callerSuppliedGasPrice = options.gasPrice !== undefined && options.gasPrice !== null;
+    const callerSuppliedMaxFee = options.maxFeePerGas !== undefined && options.maxFeePerGas !== null;
+    const callerSuppliedMaxPriority = options.maxPriorityFeePerGas !== undefined && options.maxPriorityFeePerGas !== null;
 
-    // auto detect transaction type
-    let baseFeePerGas;
-    let hasFetchedBaseFee = false;
-    const getBaseFeePerGas = async () => {
-      if (!hasFetchedBaseFee) {
+    await resolveAutoTxFees(options, {
+      defaultGasPrice,
+      getBaseFeePerGas: async () => {
         const block = await this.getBlockByEpochNumber(options.epochHeight, false);
         if (!block) {
           throw new Error(`Block not found for epoch ${options.epochHeight}`);
         }
-        baseFeePerGas = block.baseFeePerGas;
-        hasFetchedBaseFee = true;
-      }
-      return baseFeePerGas;
-    };
-
-    if (!isDefined(options.type)) {
-      if (hasMaxFee || hasMaxPriority) {
-        options.type = CONST.TRANSACTION_TYPE_EIP1559;
-      } else {
-        const detectedBaseFee = await getBaseFeePerGas();
-        const pre1559Type = options.accessList ? CONST.TRANSACTION_TYPE_EIP2930 : CONST.TRANSACTION_TYPE_LEGACY;
-        options.type = isDefined(detectedBaseFee) ? CONST.TRANSACTION_TYPE_EIP1559 : pre1559Type;
-      }
-    }
+        return block.baseFeePerGas;
+      },
+      getMaxPriorityFeePerGas: () => this.maxPriorityFeePerGas(),
+      getGasPrice: () => this.gasPrice(),
+    });
 
     if (options.gas === undefined || options.storageLimit === undefined) {
       let gas;
@@ -533,7 +519,17 @@ class CFX extends RPCMethodFactory {
         gas = CONST.TRANSACTION_GAS;
         storageLimit = CONST.TRANSACTION_STORAGE_LIMIT;
       } else {
-        const { gasUsed, storageCollateralized } = await this.estimateGasAndCollateral(options);
+        const estimateOptions = { ...options };
+        if (!callerSuppliedGasPrice) {
+          delete estimateOptions.gasPrice;
+        }
+        if (!callerSuppliedMaxFee && !callerSuppliedGasPrice) {
+          delete estimateOptions.maxFeePerGas;
+        }
+        if (!callerSuppliedMaxPriority && !callerSuppliedGasPrice) {
+          delete estimateOptions.maxPriorityFeePerGas;
+        }
+        const { gasUsed, storageCollateralized } = await this.estimateGasAndCollateral(estimateOptions);
         gas = gasUsed;
         storageLimit = storageCollateralized;
       }
@@ -545,36 +541,6 @@ class CFX extends RPCMethodFactory {
       if (options.storageLimit === undefined) {
         options.storageLimit = storageLimit;
       }
-    }
-
-    // auto fill gasPrice
-    if (options.type === CONST.TRANSACTION_TYPE_LEGACY || options.type === CONST.TRANSACTION_TYPE_EIP2930) {
-      if (!isDefined(options.gasPrice)) {
-        if (defaultGasPrice === undefined) {
-          const gasPrice = await this.gasPrice();
-          options.gasPrice = Number(gasPrice) === 0 ? CONST.MIN_GAS_PRICE : gasPrice;
-        } else {
-          options.gasPrice = defaultGasPrice;
-        }
-      }
-      delete options.maxFeePerGas;
-      delete options.maxPriorityFeePerGas;
-    }
-    // auto fill maxPriorityFeePerGas and maxFeePerGas
-    if (options.type === CONST.TRANSACTION_TYPE_EIP1559) {
-      if (isDefined(options.gasPrice)) {
-        const fee = format.bigUInt(options.gasPrice);
-        options.maxFeePerGas = fee;
-        options.maxPriorityFeePerGas = fee;
-        delete options.gasPrice;
-      } else if (options.gasPrice === null) {
-        delete options.gasPrice;
-      }
-
-      await populateEip1559Fees(options, {
-        getMaxPriorityFeePerGas: () => this.maxPriorityFeePerGas(),
-        getBaseFeePerGas,
-      });
     }
 
     return options;

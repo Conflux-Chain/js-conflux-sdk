@@ -1,6 +1,16 @@
 const Big = require('big.js');
 const CONST = require('../CONST');
 const format = require('../util/format');
+const JSBI = require('../util/jsbi');
+const {
+  isDefined,
+  normalizeEip1559GasPrice,
+  validateFeeFields,
+  resolveAutoTxFees,
+} = require('./txFee');
+
+const ZERO = JSBI.BigInt(0);
+const STORAGE_PRICE_PER_BYTE = JSBI.divide(JSBI.BigInt(1e18), JSBI.BigInt(1024));
 
 class AdvancedRPCUtilities {
   constructor(conflux) {
@@ -61,22 +71,85 @@ class AdvancedRPCUtilities {
    * - `Boolean` willPayTxFee: false if the transaction is eligible for gas sponsorship, true otherwise
    */
   async estimateGasAndCollateralAdvance(options, epochNumber) {
-    const estimateResult = await this.conflux.cfx.estimateGasAndCollateral(options, epochNumber);
-    if (!options.from) {
+    let txOptions = options;
+    if (options && typeof options === 'object') {
+      txOptions = { ...options };
+      let rawAccessList = null;
+      if (Array.isArray(txOptions.accessList)) {
+        rawAccessList = txOptions.accessList;
+      } else if (txOptions.accessList && Array.isArray(txOptions.accessList.entries)) {
+        rawAccessList = txOptions.accessList.entries;
+      }
+      if (rawAccessList) {
+        txOptions.accessList = rawAccessList.map(entry => (
+          Array.isArray(entry) ? { address: entry[0], storageKeys: entry[1] } : entry
+        ));
+      }
+      normalizeEip1559GasPrice(txOptions);
+      validateFeeFields(txOptions);
+    }
+    if (!txOptions || !txOptions.from) {
       throw new Error('Can not check balance without `from`');
     }
-    options = this.conflux._formatCallTx(options);
-    const gasPrice = format.bigInt(options.gasPrice || BigInt(1));
-    const txValue = format.bigInt(options.value || BigInt(0));
-    const gasFee = gasPrice * estimateResult.gasLimit;
-    const storageFee = estimateResult.storageCollateralized * (BigInt(1e18) / BigInt(1024));
-    const balance = await this.conflux.cfx.getBalance(options.from);
+    options = this.conflux._formatCallTx(txOptions);
+    const getBaseFeePerGas = async () => {
+      // The transaction's epochHeight does not select the RPC execution state.
+      const targetEpoch = isDefined(epochNumber) ? epochNumber : CONST.EPOCH_NUMBER.LATEST_STATE;
+      const block = await this.conflux.cfx.getBlockByEpochNumber(targetEpoch, false);
+      if (!block) {
+        throw new Error(`Block not found for epoch ${targetEpoch}`);
+      }
+      return block.baseFeePerGas;
+    };
+    const callerSuppliedGasPrice = isDefined(options.gasPrice);
+    const callerSuppliedMaxFee = isDefined(options.maxFeePerGas);
+    const callerSuppliedMaxPriority = isDefined(options.maxPriorityFeePerGas);
+    const resolveFees = async () => {
+      const feeDraft = { ...options };
+      await resolveAutoTxFees(feeDraft, {
+        defaultGasPrice: this.conflux.defaultGasPrice,
+        getBaseFeePerGas,
+        getMaxPriorityFeePerGas: () => this.conflux.cfx.maxPriorityFeePerGas(),
+        getGasPrice: () => this.conflux.cfx.gasPrice(),
+      });
+      const price = feeDraft.type === CONST.TRANSACTION_TYPE_EIP1559
+        ? feeDraft.maxFeePerGas
+        : feeDraft.gasPrice;
+      const estimateTx = { ...feeDraft };
+      if (!callerSuppliedGasPrice) {
+        delete estimateTx.gasPrice;
+      }
+      if (!callerSuppliedMaxFee && !callerSuppliedGasPrice) {
+        delete estimateTx.maxFeePerGas;
+      }
+      if (!callerSuppliedMaxPriority && !callerSuppliedGasPrice) {
+        delete estimateTx.maxPriorityFeePerGas;
+      }
+      return {
+        price,
+        estimateTx,
+      };
+    };
+
+    const [{ feeResult, estimateResult }, balance] = await Promise.all([
+      (async () => {
+        const resolved = await resolveFees();
+        const estimated = await this.conflux.cfx.estimateGasAndCollateral(resolved.estimateTx, epochNumber);
+        return { feeResult: resolved, estimateResult: estimated };
+      })(),
+      this.conflux.cfx.getBalance(options.from, epochNumber),
+    ]);
+    const gasPrice = format.bigInt(feeResult.price);
+    const txValue = format.bigInt(options.value || ZERO);
+    const gasFee = JSBI.multiply(gasPrice, estimateResult.gasLimit);
+    const storageFee = JSBI.multiply(estimateResult.storageCollateralized, STORAGE_PRICE_PER_BYTE);
     estimateResult.balance = balance;
     if (!options.to) {
       estimateResult.willPayCollateral = true;
       estimateResult.willPayTxFee = true;
-      estimateResult.isBalanceEnough = balance > (gasFee + storageFee);
-      estimateResult.isBalanceEnoughForValueAndFee = balance > (gasFee + storageFee + txValue);
+      const totalFee = JSBI.add(gasFee, storageFee);
+      estimateResult.isBalanceEnough = JSBI.greaterThanOrEqual(balance, totalFee);
+      estimateResult.isBalanceEnoughForValueAndFee = JSBI.greaterThanOrEqual(balance, JSBI.add(totalFee, txValue));
     } else {
       const checkResult = await this.conflux.cfx.checkBalanceAgainstTransaction(
         options.from,
@@ -88,9 +161,9 @@ class AdvancedRPCUtilities {
       );
       Object.assign(estimateResult, checkResult);
       let totalValue = txValue;
-      totalValue += checkResult.willPayTxFee ? gasFee : BigInt(0);
-      totalValue += checkResult.willPayCollateral ? storageFee : BigInt(0);
-      estimateResult.isBalanceEnoughForValueAndFee = balance > totalValue;
+      totalValue = JSBI.add(totalValue, checkResult.willPayTxFee ? gasFee : ZERO);
+      totalValue = JSBI.add(totalValue, checkResult.willPayCollateral ? storageFee : ZERO);
+      estimateResult.isBalanceEnoughForValueAndFee = JSBI.greaterThanOrEqual(balance, totalValue);
     }
     return estimateResult;
   }
