@@ -51,7 +51,7 @@ function cloneAddress(value) {
   }
   if (value && typeof value === 'object') {
     if (typeof value.address === 'string') {
-      return String(value);
+      return value.address;
     }
     if (typeof value.toString === 'function' && value.toString !== Object.prototype.toString) {
       return value.toString();
